@@ -3,21 +3,8 @@ Schema definition for Perfox structured Job Description (JD) extraction.
 """
 from datetime import date
 from pathlib import Path
-def _obj(props: dict) -> dict:
-    return {
-        "type": "object",
-        "properties": props,
-        "required": list(props),
-        "additionalProperties": False,
-    }
 
-
-def _str(description: str = "") -> dict:
-    return {"type": "string", "description": description}
-
-
-def _arr(items: dict, description: str = "") -> dict:
-    return {"type": "array", "items": items, "description": description}
+from app.parsing.json_schema import array as _arr, obj as _obj, string as _str
 
 # ── 1. Prompt Loader ─────────────────────────────────────────────────────────
 

@@ -56,6 +56,7 @@ See [`.env.example`](.env.example) for the complete list. Key variables:
 | `MCP_TOKEN` | Bearer token enforced on `POST /mcp` |
 | `PERFOX_WEBHOOK_URL`, `PERFOX_WEBHOOK_SECRET` | Connects the web chat UI (`/api/chat`) to the Perfox webhook trigger |
 | `PERFOX_WHATSAPP_FROM`, `PERFOX_MESSAGING_KEY` | Optional WhatsApp notification after `/fill/{token}` submission |
+| `PERFOX_AGENT_ID` | Optional. The resume agent's Perfox id: emails the `/fill/{token}` result to whoever emailed the resume |
 | `APP_PASSWORD` | Optional HTTP Basic Auth password protecting UI and JSON routes |
 
 ## Deploying to a company cloud or container

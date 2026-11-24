@@ -2,6 +2,8 @@
 import re
 from collections import namedtuple
 
+from app.emails import FIND_EMAIL
+
 Decision = namedtuple("Decision", "decision reason signals")
 
 MIN_WORDS = 40  # a resume has more words than this
@@ -26,8 +28,6 @@ DEGREE_RE = re.compile(
     r"\b(b\.?\s?tech|m\.?\s?tech|b\.?\s?e\b|b\.?\s?sc|m\.?\s?sc|b\.?\s?com|m\.?\s?com|b\.?\s?a\b|m\.?\s?a\b|bca|mca|mba|"
     r"ph\.?d|bachelor|master|diploma|b\.?\s?s\b|m\.?\s?s\b|hsc|ssc|cgpa|gpa)", re.I)
 RESUME_WORD_RE = re.compile(r"\b(resume|résumé|curriculum vitae|\bcv\b)\b", re.I)
-# Starts only where a run of address characters starts: without the lookbehind every position of a long run is tried, which is quadratic.
-EMAIL_RE = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.]+")
 PHONE_RE = re.compile(r"(?:\+?\d[\d\s().-]{8,}\d)")
 
 # Junk signals
@@ -75,13 +75,14 @@ def _signals(text: str) -> dict:
         "date_ranges": len(DATE_RANGE_RE.findall(text)),
         "degrees": len(DEGREE_RE.findall(text)),
         "resume_word": bool(RESUME_WORD_RE.search(text)),
-        "email": bool(EMAIL_RE.search(text)),
+        "email": bool(FIND_EMAIL.search(text)),
         "phone": bool(PHONE_RE.search(text)),
         "spam": len(set(m.group(0).lower() for m in SPAM_RE.finditer(text))),
         "invoice": len(set(m.group(0).lower() for m in INVOICE_RE.finditer(text))),
         "job_ad": len(set(m.group(0).lower() for m in JOB_AD_RE.finditer(text))),
+        # Each heading counts once: a resume repeats "Roles and Responsibilities:" under every job, a JD has each heading once.
         "jd": len(set(" ".join(m.group(0).lower().split()) for m in JD_RE.finditer(text)))
-              + sum(1 for ln in lines if len(ln) <= 50 and JD_HEADINGS_RE.match(ln)),
+              + len(set(ln.lower() for ln in lines if len(ln) <= 50 and JD_HEADINGS_RE.match(ln))),
         "cover_letter": len(set(m.group(0).lower() for m in COVER_LETTER_RE.finditer(text))),
     }
 

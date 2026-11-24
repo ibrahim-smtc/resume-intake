@@ -11,6 +11,7 @@ import httpx
 from app import net, settings
 from app.intake import questlight
 from app.observability import tracing
+from app.parsing.jd import fix_jd
 
 TIMEOUT_S = 60
 CREATE_TIMEOUT_S = 150   # Questlight writes the job summary and screening questions with AI inside the create call
@@ -18,11 +19,6 @@ MATCHING_TIMEOUT_S = 20  # starting Questlight's matching; if it takes longer it
 CACHE_S = 600
 STATUS = "Active"        # a new job is open at once, so it can be matched and screened
 PRIORITIES = ("High", "Medium", "Low")
-WORK_MODES = {"remote": "Remote", "wfh": "Remote", "work from home": "Remote", "hybrid": "Hybrid",
-              "on-site": "On-site", "onsite": "On-site", "on site": "On-site", "office": "On-site", "in-office": "On-site"}
-JOB_TYPES = {"full-time": "Full-time", "full time": "Full-time", "fulltime": "Full-time", "permanent": "Full-time",
-             "part-time": "Part-time", "part time": "Part-time", "contract": "Contract", "contractual": "Contract",
-             "freelance": "Contract", "temporary": "Contract", "c2h": "Contract", "contract to hire": "Contract"}
 # The location lookup knows only the current names of these cities.
 CITY_NAMES = {"bangalore": "Bengaluru", "bombay": "Mumbai", "madras": "Chennai", "calcutta": "Kolkata",
               "gurgaon": "Gurugram", "mysore": "Mysuru", "trivandrum": "Thiruvananthapuram", "cochin": "Kochi",
@@ -83,8 +79,8 @@ def from_parsed(parsed: dict) -> dict:
     """The JD parser's JSON -> the details a job is built from (one key per thing a recruiter could supply)."""
     p = parsed or {}
     degrees = _list(p.get("degree"))
-    mode = WORK_MODES.get(_str(p.get("workMode")).lower())
-    kind = JOB_TYPES.get(_str(p.get("jobType")).lower())
+    mode = fix_jd.clean_work_mode(p.get("workMode")) or None
+    kind = fix_jd.clean_job_type(p.get("jobType")) or None
     return {
         "title": _str(p.get("jobPositionTitle")), "summary": _str(p.get("jobSummary")), "comments": _str(p.get("comments")),
         "client_name": _str(p.get("customerName")),
@@ -343,32 +339,16 @@ def review(details: dict) -> dict:
 
 # ---------- the recruiter's answers ----------
 
-UNIT = {"lpa": 100000, "lakh": 100000, "lakhs": 100000, "lac": 100000, "lacs": 100000, "l": 100000,
-        "cr": 10000000, "crore": 10000000, "crores": 10000000, "k": 1000, "thousand": 1000}
-
-
 def parse_salary(text: str):
-    """"12-18 LPA", "12 to 18 lakhs", "1200000 - 1800000", "20 LPA", "80k-1L" -> (min, max) in rupees, or None."""
-    t = text.lower().replace(",", "")
-    nums = [(float(n), (u or "").strip(".")) for n, u in re.findall(r"(\d+(?:\.\d+)?)\s*(lpa|lakhs?|lacs?|crores?|cr|k|thousand|l\b)?", t)]
-    if not nums:
-        return None
-    unit = next((u for _, u in reversed(nums) if u), "")
-    values = [n * UNIT.get(u or unit, 1) for n, u in nums[:2]]
-    if not unit and max(values) < 200:  # bare small numbers in an Indian JD mean lakhs per annum
-        values = [v * 100000 for v in values]
-    lo, hi = (values[0], values[0]) if len(values) == 1 else sorted(values)
-    return (round(lo), round(hi)) if hi > 0 else None
+    """"12-18 LPA", "12 to 18 lakhs", "1200000 - 1800000", "20 LPA", "80k-1L", "50k per month" -> (min, max) in annual rupees,
+    or None. Read the same way as the JD's salary (fix_jd.salary_range)."""
+    got = fix_jd.salary_range(text)
+    return (round(got[0]), round(got[1])) if got else None
 
 
 def parse_experience(text: str):
-    """"4-8", "4 to 8 years", "5+", "at least 3" -> (min, max or None)."""
-    nums = [float(n) for n in re.findall(r"\d+(?:\.\d+)?", text)]
-    if not nums:
-        return None
-    if len(nums) >= 2:
-        return min(nums[:2]), max(nums[:2])
-    return nums[0], None
+    """"4-8", "4 to 8 years", "5+", "at least 3" -> (min, max or None). Read the same way as the JD's (fix_jd.experience_range)."""
+    return fix_jd.experience_range(text)
 
 
 async def apply_answer(details: dict, key: str, value: str):

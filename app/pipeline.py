@@ -79,6 +79,7 @@ async def parse_step(run: audit.Run, name: str, ext: str, data: bytes) -> dict:
     parsed (the resume JSON, or None), failed (the finished error result, or None),
     incomplete (a "name/email/phone missing" message: a real resume, but there is no JSON), and
     masked_b64 / warning (no masked PDF is made with this parser)."""
+    # masked_b64 is kept for later but never filled: Questlight's masked-PDF endpoint does the masking for now (no tokens spent here).
     out = {"parsed": None, "failed": None, "incomplete": None, "masked_b64": None, "warning": None}
     with tracing.span("parse resume", kind="llm") as s:
         s.set_usage(provider="perfox")

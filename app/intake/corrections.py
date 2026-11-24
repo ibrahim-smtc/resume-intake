@@ -89,12 +89,12 @@ def apply_answer(parsed: dict, key: str, value: str):
         elif isinstance(got, tuple):  # date_problem has already refused anything else
             year, month = got
             if end:
-                if questlight._valid_date(job.get("startDate")) and month_end(year, month) < str(job["startDate"])[:10]:
+                if questlight.valid_date(job.get("startDate")) and month_end(year, month) < str(job["startDate"])[:10]:
                     return "the end is before the start"
                 job["endDate"] = month_end(year, month)
                 job.pop("isCurrent", None)
             else:
-                if questlight._valid_date(job.get("endDate")) and not job.get("isCurrent") and month_start(year, month) > str(job["endDate"])[:10]:
+                if questlight.valid_date(job.get("endDate")) and not job.get("isCurrent") and month_start(year, month) > str(job["endDate"])[:10]:
                     return "the start is after the end"
                 job["startDate"] = month_start(year, month)
     elif ":" in key and key.split(":", 1)[0] in _ENTRY_FIELDS:
