@@ -56,7 +56,7 @@ def intake_error(ext: str, data: bytes):
     return None
 
 
-def junk_step(run: audit.Run, name: str, ext: str, data: bytes):
+async def junk_step(run: audit.Run, name: str, ext: str, data: bytes):
     """The intake checks and the "Junk?" block, decided locally from the file's own text before any parser call.
     Returns (text, verdict, failure): failure is the finished error result when the file can't be read, else None."""
     with tracing.span("intake checks"):
@@ -64,7 +64,7 @@ def junk_step(run: audit.Run, name: str, ext: str, data: bytes):
         if error:
             return None, None, fail(run, "intake", error)
     with tracing.span("junk check") as s:
-        text, has_images, read_err = documents.extract_text(data, ext)
+        text, has_images, read_err = await documents.read_text(data, ext)
         if read_err:
             return None, None, fail(run, "junk_check", read_err)
         verdict = junk.classify(text, has_images)
@@ -74,8 +74,9 @@ def junk_step(run: audit.Run, name: str, ext: str, data: bytes):
     return text, verdict, None
 
 
-async def parse_step(run: audit.Run, name: str, ext: str, data: bytes) -> dict:
-    """The parse block: Perfox's extract_structured, through app/parsing/service.py. Returns a dict with
+async def parse_step(run: audit.Run, name: str, ext: str, data: bytes, text: str | None = None) -> dict:
+    """The parse block: Perfox's extract_structured, through app/parsing/service.py. text: the file's text when the junk check
+    has already read it, so the file isn't read twice. Returns a dict with
     parsed (the resume JSON, or None), failed (the finished error result, or None),
     incomplete (a "name/email/phone missing" message: a real resume, but there is no JSON), and
     masked_b64 / warning (no masked PDF is made with this parser)."""
@@ -83,7 +84,7 @@ async def parse_step(run: audit.Run, name: str, ext: str, data: bytes) -> dict:
     out = {"parsed": None, "failed": None, "incomplete": None, "masked_b64": None, "warning": None}
     with tracing.span("parse resume", kind="llm") as s:
         s.set_usage(provider="perfox")
-        parsed, err = await service.parse_resume(name, data, ext)
+        parsed, err = await service.parse_resume(name, data, ext, text)
         if err and err.startswith(service.MISSING_MESSAGE):
             # A real resume that lacks name/email/phone: there is no JSON to load, so the recruiter is asked for them.
             s.set(outcome="required fields missing")
@@ -231,7 +232,7 @@ async def screen_top_roles(run: audit.Run, profile: dict, roles: dict):
 # ---------- the whole run ----------
 
 async def run_pipeline(run: audit.Run, name: str, ext: str, data: bytes, state: dict | None = None) -> dict:
-    text, verdict, failure = junk_step(run, name, ext, data)
+    text, verdict, failure = await junk_step(run, name, ext, data)
     if failure:
         return failure
     assert text is not None and verdict is not None  # junk_step returns them unless it failed
@@ -258,7 +259,7 @@ async def run_pipeline(run: audit.Run, name: str, ext: str, data: bytes, state: 
     # so match_open_roles finds it ready instead of waiting for it.
     warm_up = asyncio.create_task(matching.warm_open_jobs())
     try:
-        p = await parse_step(run, name, ext, data)
+        p = await parse_step(run, name, ext, data, text)
         if p["failed"]:
             return p["failed"]
         email = str((p["parsed"] or {}).get("email") or "").strip().lower()

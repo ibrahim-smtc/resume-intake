@@ -285,7 +285,8 @@ def _problem(resp: httpx.Response) -> str:
 
 
 def api_base() -> str:
-    return os.getenv("QUESTLIGHT_BASE_URL", "https://dev-api.quest-light.com/api").rstrip("/")
+    # UAT by default; dev backup: https://dev-api.quest-light.com/api
+    return os.getenv("QUESTLIGHT_BASE_URL", "https://uat-api.quest-light.com/api").rstrip("/")
 
 
 def auth_headers():

@@ -16,11 +16,9 @@ class _Refused(Exception):
     """A link this server won't fetch from (see _refusal)."""
 
 
-# PENDING (manager decision): with MCP_FILE_HOSTS empty, any https address is downloaded, including addresses inside the
-# company network, so a caller holding MCP_TOKEN could make this server fetch internal pages (SSRF). Possible fixes:
-#   A. set MCP_FILE_HOSTS in production to Perfox's file storage host (the "[mcp] downloaded N bytes from <host>" log line shows it);
-#   B. also refuse localhost and private or internal IP addresses here when the list is empty.
-# Left as it is until confirmed.
+# With MCP_FILE_HOSTS empty, any https address is downloaded, including addresses inside the company network, so a caller
+# holding MCP_TOKEN could make this server fetch internal pages (SSRF). Every deployment (UAT, production) must set
+# MCP_FILE_HOSTS to Perfox's file storage host; the "[mcp] downloaded N bytes from <host>" log line shows it.
 def _refusal(scheme: str, host: str | None):
     """Why a file may not be fetched from this address, or None. Only https, and only MCP_FILE_HOSTS when it is set."""
     if scheme != "https" or not host:
