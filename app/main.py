@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app import settings, pipeline, tasks
 from app.agent import chat_bridge, forms, intakes, mcp_app, tool_guide
+from app.intake import documents
 from app.observability import audit, llm_usage, tracing
 from app.parsing.router import router as parsing_router
 from app.security import AccessGuard
@@ -24,13 +25,17 @@ def _prepare_mongodb() -> None:
 @contextlib.asynccontextmanager
 async def lifespan(_app):
     """Creates the MongoDB collections and indexes in the background (so a MongoDB that is down never delays startup), then runs
-    the MCP session manager. On the way out, the queued LLM usage is written."""
+    the MCP session manager. On the way out, the queued audit rows, traces and LLM usage are written."""
     setup = asyncio.create_task(asyncio.to_thread(_prepare_mongodb))
+    reader = asyncio.create_task(asyncio.to_thread(documents.start_pdf_reader))
     try:
         async with mcp_app.lifespan(_app):
             yield
     finally:
         await setup
+        await reader
+        documents.stop_pdf_readers()
+        await asyncio.to_thread(audit.flush)
         await asyncio.to_thread(llm_usage.flush)
 
 
@@ -175,11 +180,6 @@ async def form_submit(token: str, request: Request):
 def form_submit_result(token: str, job: str):
     """The outcome of a submitted fill-in form: 202 while it is still being worked on, else what the POST used to answer."""
     return _polled(job, owner=token, headers=forms.PRIVATE)
-
-
-def _store_unavailable(exc: Exception) -> HTTPException:
-    print(f"[audit] WARNING: the log pages can't read MongoDB ({audit.short(exc)})")  # short() leaves out credentials
-    return HTTPException(status_code=503, detail="audit store unavailable")
 
 
 def _store_unavailable(exc: Exception) -> HTTPException:

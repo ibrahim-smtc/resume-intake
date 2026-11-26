@@ -20,9 +20,12 @@ PERFOX_EXTRACT_MODEL = os.getenv("PERFOX_EXTRACT_MODEL", "").strip()
 # WhatsApp notification settings for completed fill-in forms (PERFOX_MESSAGING_KEY overrides PERFOX_API_KEY).
 PERFOX_MESSAGING_KEY = os.getenv("PERFOX_MESSAGING_KEY", "")
 PERFOX_WHATSAPP_FROM = os.getenv("PERFOX_WHATSAPP_FROM", "").strip()
+# The resume agent's id in Perfox: completed fill-in forms are emailed from its Email trigger's address (off when empty).
+PERFOX_AGENT_ID = os.getenv("PERFOX_AGENT_ID", "").strip()
 
 # Questlight's matching service (its own semantic matching), started for each job created from a JD.
-MATCHING_BASE_URL = os.getenv("MATCHING_BASE_URL", "https://dev-api.quest-light.com/matching")
+# UAT by default; dev backup: https://dev-api.quest-light.com/matching
+MATCHING_BASE_URL = os.getenv("MATCHING_BASE_URL", "https://uat-api.quest-light.com/matching")
 # How many of the best candidates a job created from a JD is screened with.
 JD_SCREEN_TOP = int(os.getenv("JD_SCREEN_TOP") or 3)
 

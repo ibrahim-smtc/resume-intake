@@ -26,13 +26,13 @@ _WORK_MODES = [
 ]
 
 
-def parse_salary(text: str | None) -> tuple[str, str]:
-    """Parses salary text into (minimumSalary, maximumSalary) as annual rupee digit strings or ('', '').
+def salary_range(text: str | None) -> tuple[float, float] | None:
+    """Salary text -> (min, max) in annual rupees, or None. The one place salaries are read: from the JD (parse_salary below)
+    and from what a recruiter types (app/intake/jobs.py).
     Handles LPA, lakhs, cr, k/thousand, monthly salaries (* 12), bare numbers (< 200 as LPA), and reversed ranges.
     """
-
     if not text:
-        return ("", "")
+        return None
     t = str(text).lower().replace(",", "")
     is_monthly = bool(re.search(r"\b(per month|a month|monthly|/month|/mo|pm)\b", t))
     nums = [
@@ -41,7 +41,7 @@ def parse_salary(text: str | None) -> tuple[str, str]:
     ]
 
     if not nums:
-        return ("", "")
+        return None
 
     # If first number lacks unit, inherit from later number (e.g. "12-18 LPA")
 
@@ -60,24 +60,38 @@ def parse_salary(text: str | None) -> tuple[str, str]:
     else:
         lo, hi = sorted(values[:2])
 
-    if hi <= 0:
-        return ("", "")
-    return (str(round(lo)), str(round(hi)))
+    return (lo, hi) if hi > 0 else None
+
+
+def parse_salary(text: str | None) -> tuple[str, str]:
+    """Salary text -> (minimumSalary, maximumSalary) as annual rupee digit strings, or ('', '') (see salary_range)."""
+    got = salary_range(text)
+    return (str(round(got[0])), str(round(got[1]))) if got else ("", "")
+
+
+def experience_range(text: str | None) -> tuple[float, float | None] | None:
+    """Experience text -> (min, max) in years, max None for "5+", or None when it has no number. '4-8' -> (4, 8),
+    reversed '8 to 4' -> (4, 8). The one place experience is read: from the JD and from what a recruiter types."""
+    nums = [float(n) for n in re.findall(r"\d+(?:\.\d+)?", str(text or ""))]
+    if not nums:
+        return None
+    if len(nums) >= 2:
+        return min(nums[:2]), max(nums[:2])
+    return nums[0], None
 
 
 def parse_experience(text: str | None) -> tuple[int | str, int | str]:
-    """Parses experience text into (minExperienceYears, maxExperienceYears) as integers or ('', '').
+    """Experience text -> (minExperienceYears, maxExperienceYears) as whole years, or '' (see experience_range).
     '4-8' -> (4, 8), '5+' -> (5, ''), reversed '8 to 4' -> (4, 8).
     """
-    if not text:
+    got = experience_range(text)
+    if not got:
         return ("", "")
-    nums = [float(n) for n in re.findall(r"\d+(?:\.\d+)?", str(text))]
-    if not nums:
-        return ("", "")
-    if len(nums) >= 2:
-        lo, hi = sorted([int(round(nums[0])), int(round(nums[1]))])
-        return (lo, hi)
-    return (int(round(nums[0])), "")
+    lo, hi = got
+    if hi is None:
+        return (int(round(lo)), "")
+    lo_years, hi_years = sorted([int(round(lo)), int(round(hi))])
+    return (lo_years, hi_years)
 
 
 def _clean_str(value: Any) -> str:
@@ -99,7 +113,7 @@ def _clean_list(items: Any) -> list[str]:
     return out
 
 
-def _clean_job_type(val: Any) -> str:
+def clean_job_type(val: Any) -> str:
     v = _clean_str(val).lower()
     for pattern, kind in _JOB_TYPES:
         if pattern in v:
@@ -107,7 +121,7 @@ def _clean_job_type(val: Any) -> str:
     return ""
 
 
-def _clean_work_mode(val: Any) -> str:
+def clean_work_mode(val: Any) -> str:
     v = _clean_str(val).lower()
     for pattern, mode in _WORK_MODES:
         if pattern in v:
@@ -194,8 +208,8 @@ def fix_jd(parsed: dict, today: date) -> dict:
         "skillDomains": _clean_list(p.get("skillDomains")),
         "degree": _clean_list(p.get("degree")),
         "languages": _clean_list(p.get("languages")),
-        "jobType": _clean_job_type(p.get("jobType")),
-        "workMode": _clean_work_mode(p.get("workMode")),
+        "jobType": clean_job_type(p.get("jobType")),
+        "workMode": clean_work_mode(p.get("workMode")),
         "noticePeriodMonths": _clean_notice(p.get("noticePeriodMonths")),
         "numberOfOpenings": _clean_openings(p.get("numberOfOpenings")),
         "closingDate": _clean_date(p.get("closingDate")),

@@ -22,7 +22,7 @@ TOOL_GUIDE: list[GuideGroup] = [
         {"title": "Fill in missing details", "tools": ["provide_missing_details", "create_profile"], "writes": True,
          "does": "If a resume lacks something Questlight requires (a job title, say), I tell you what is missing and ask. "
                  "Answer in the chat and I complete the profile. Say \"go ahead without it\" to save it as \"Not specified\".",
-         "try": "Update Candidate DOB: 13/06/2003"},
+         "try": "The job title at Infosys was Data Engineer"},
     ]},
     {"group": "Job descriptions", "items": [
         {"title": "Create a job from a JD", "tools": ["process_job_description"], "writes": True,
@@ -38,8 +38,8 @@ TOOL_GUIDE: list[GuideGroup] = [
     {"group": "Candidates for a job", "items": [
         {"title": "Who fits this job?", "tools": ["find_candidates_for_job"], "writes": False,
          "does": "Give me an open job (its ID or title) and I rank the candidates already in Questlight for it and show "
-                 "the best few with scores and matching skills. People already hired or onboarding are left out. "
-                 "I can't see who is already on the job, so a suggestion may already be there.",
+                 "the best few with scores and matching skills. People already hired or onboarding, and people already "
+                 "on the job, are left out.",
          "try": "Which candidates fit JOB-020926-00005?  /  Top 5 for the QA role"},
         {"title": "Add candidates to a job", "tools": ["add_candidates_to_job"], "writes": True,
          "does": "After you've seen the list, tell me who to add and I put them on that job at the Screening stage in "

@@ -56,6 +56,7 @@ See [`.env.example`](.env.example) for the complete list. Key variables:
 | `MCP_TOKEN` | Bearer token enforced on `POST /mcp` |
 | `PERFOX_WEBHOOK_URL`, `PERFOX_WEBHOOK_SECRET` | Connects the web chat UI (`/api/chat`) to the Perfox webhook trigger |
 | `PERFOX_WHATSAPP_FROM`, `PERFOX_MESSAGING_KEY` | Optional WhatsApp notification after `/fill/{token}` submission |
+| `PERFOX_AGENT_ID` | Optional. The resume agent's Perfox id: emails the `/fill/{token}` result to whoever emailed the resume |
 | `APP_PASSWORD` | Optional HTTP Basic Auth password protecting UI and JSON routes |
 
 ## Deploying to a company cloud or container
@@ -75,12 +76,12 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 | Setting | Why |
 |---|---|
-| `QUESTLIGHT_BASE_URL`, `MATCHING_BASE_URL` | Both default to `dev-api.quest-light.com`; unset, the app writes to the dev system |
+| `QUESTLIGHT_BASE_URL`, `MATCHING_BASE_URL` | Both default to UAT (`uat-api.quest-light.com`). Dev (`dev-api.quest-light.com`) is the backup: set both to it to switch |
 | `QUESTLIGHT_TOKEN` | Valid for 10 days. Ask the Questlight team for a service account or API key; until then it must be renewed and the app restarted |
 | `PUBLIC_BASE_URL` | The address people reach the app at, e.g. `https://intake.example.com`. Without this the fill-in form links sent on WhatsApp or by email are `/fill/<token>` with no host and do not open on a phone |
 | `MCP_TOKEN` | Bearer token required on `POST /mcp` (register the same value in the Perfox integration) |
 | `APP_PASSWORD` | Without it the pages, the audit log and the upload APIs are open to anyone who can reach the URL. `/parsing/*` has no login in any case: keep it off the public internet, or put the company's SSO or ingress authentication in front |
-| `MCP_FILE_HOSTS` | Comma-separated hosts the agent may download resumes from. Empty means any https host |
+| `MCP_FILE_HOSTS` | Comma-separated hosts the agent may download resumes from (Perfox's file storage host; the `[mcp] downloaded N bytes from <host>` log line shows it). **Set it in every deployment**: empty means any https host, including addresses inside the company network |
 | `MONGODB_URI` | Connection string of the MongoDB that holds the audit log, traces and Perfox usage (default `mongodb://localhost:27017`). Hosts, replica set, SRV, credentials, TLS, pool size and timeouts all go in the string. Use a MongoDB with authentication turned on, and keep the string out of git and logs. The user needs read and write on the database; the app creates its four collections and their indexes itself on first use (if the user may not create indexes, it prints one warning and carries on, and a DBA can create them). A MongoDB that is down, or credentials that are refused, are given up on after 5 s (set `serverSelectionTimeoutMS` in the string to change that) and are not tried again for 60 s, so intake carries on without logging instead of stalling; each skipped write prints an `[audit] WARNING` line, and `/log` and `/trace` answer 503 meanwhile |
 | `MONGODB_DB` | Database name. Default: the database named in the URI, else `questlight_local`: set it to the production database |
 

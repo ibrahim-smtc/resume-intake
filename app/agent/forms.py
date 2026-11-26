@@ -218,6 +218,6 @@ async def submit(intake, body: dict) -> tuple[int, dict]:
             return 200, {**view(intake), "message": made.get("error") or "The profile couldn't be created. Please try again."}
         if made["profile"]["status"] in ("created", "duplicate"):
             await tools.match_roles(intake.id)
-            await notify.form_result(intake)  # on WhatsApp the recruiter is told there too (never raises)
+            await notify.form_result(intake)  # on WhatsApp or email the sender is told there too (never raises)
             return 200, view(intake)
         return 200, {**view(intake), "message": made["profile"].get("message") or "The profile couldn't be created yet."}
