@@ -58,7 +58,8 @@ async def process_resume(file_url: str, file_name: str = "") -> dict:
     a form where the recruiter fills in what is missing (and corrects what was read). Submitting it creates the profile
     and matches roles by itself, so offer the link rather than asking question by question. A recruiter who answers in
     chat instead: call provide_missing_details with the answers, then create_profile(file_id). If the recruiter says to
-    go ahead without it, call create_profile(file_id, fill_missing=true).
+    go ahead without it, call create_profile(file_id, fill_missing=true): that only covers job titles, company names,
+    degrees and institutions; a missing name, email, location (address), skills or education must be given.
 
     If the result says status "still_working" (decision "in_progress"), the file is still being read: nothing has failed. Call
     process_resume again right away with exactly the same file_url and file_name: it joins the work already running and answers
@@ -197,7 +198,7 @@ async def provide_missing_details(file_id: str, answers: list[dict[str, str]]) -
     never guess a value. Returns what is still missing.
 
     When process_resume says the parser could not read the candidate's email or phone (missing_items has
-    only those), nothing else of the resume has been read yet: ask for just those items. Once all are given this tool
+    only those, and the location when the resume shows none), nothing else of the resume has been read yet: ask for just those items. Once all are given this tool
     reads the resume itself, and the result then has the candidate and anything else still missing. If reading fails the
     result says why (ok false); calling again with answers=[] retries."""
     intake, err = _resume_intake(file_id)
@@ -215,7 +216,7 @@ async def provide_missing_details(file_id: str, answers: list[dict[str, str]]) -
         key = str(answer.get("id", "")).strip() if isinstance(answer, dict) else ""
         value = " ".join(str(answer.get("value", "")).split()) if isinstance(answer, dict) else ""
         problem = ("only the details in missing_items can be given until the resume has been read"
-                   if unread and key not in ("name", "email", "phone") else corrections.apply_answer(parsed, key, value))
+                   if unread and key not in ("name", "email", "phone", "address") else corrections.apply_answer(parsed, key, value))
         (rejected.append(f"{key or '?'}: {problem}") if problem else applied.append(key))
     if not unread and any(k.partition(":")[0] in ("job_start", "job_end") for k in applied):
         fix_dates_and_experience(parsed, date.today())  # the job lengths and the total experience follow from the dates just given

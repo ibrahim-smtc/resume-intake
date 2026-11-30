@@ -159,6 +159,8 @@ async def read_resume(filename: str, ext: str, data: bytes, request_id: str | No
 
     parsed, missing = check_required(parsed, clean)
     if missing:
+        if not str(parsed.get("address") or "").strip():
+            missing.append("address")
         items = ", ".join(missing)
         msg = f"{MISSING_MESSAGE} in this resume: {items}. Please make sure it clearly shows the name, email, and phone number."
         return None, (422, "MISSING_REQUIRED_FIELDS", msg)
