@@ -4,6 +4,8 @@ Schema and prompt management for Perfox structured resume extraction.
 from datetime import date
 from pathlib import Path
 
+from app.parsing.json_schema import array as _arr, obj as _obj, string as _str
+
 # ── 1. Prompt Loader ─────────────────────────────────────────────────────────
 # Read prompt.md once at import time
 
@@ -14,30 +16,8 @@ def build_prompt(today: date) -> str:
     """ format prompts template with today's dynamic ISO date"""
     return _PROMPT_TEMPLATE.format(today = today.isoformat())
 
-# ── 2. JSON Schema Helpers ───────────────────────────────────────────────────
-def _obj(props: dict) -> dict:
-    """Critical: Perfox silently drops fields not listed in `required`.
-    Every property defined here is automatically added to `required`.
-    """
-    return {
-        "type": "object",
-        "properties": props,
-        "required": list(props),
-        "additionalProperties": False,
-    }
 
-def _str (description: str = "") -> dict:
-    return {
-        "type": "string",
-        "description": description
-    }
-
-def _arr(items: dict, description: str = "") -> dict:
-    return {
-        "type": "array", "items": items, "description": description
-    }
-
-# ── 3. Schema Definition ─────────────────────────────────────────────────────
+# ── 2. Schema Definition ─────────────────────────────────────────────────────
 def build_schema() -> dict:
     """Returns JSON schema matching Questlight's parsing-ms output structure."""
     months_years = _obj({

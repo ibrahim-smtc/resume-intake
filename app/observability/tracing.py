@@ -105,33 +105,37 @@ class Trace:
                 "spans": [s.to_dict() for s in self.spans]}
 
     def save(self) -> None:
-        """Writes the spans, and the Perfox usage of the LLM steps, to MongoDB. Never raises: a broken trace store must not fail
-        the upload, but it says so loudly. Also prints one [timing] line, so the run's timings can be read in the host's logs
-        too."""
+        """Hands the spans, and the Perfox usage of the LLM steps, to the background writer (audit.submit), so the run never
+        waits for MongoDB. Never raises: a broken trace store must not fail the upload, but it says so loudly. Also prints one
+        [timing] line, so the run's timings can be read in the host's logs too."""
         if not self.spans:
             return
         try:
             print(timing_line(self))
         except Exception:  # a timing line must never fail the run either
             pass
+        docs = [{"trace_id": self.id, "span_id": s.id, "parent_id": s.parent_id, "seq": s.seq, "name": s.name, "kind": s.kind,
+                 "start_ts": s.started.isoformat(timespec="milliseconds"), "offset_ms": s.offset_ms,
+                 "duration_ms": s.duration_ms, "status": s.status, "error": s.error, "provider": s.provider, "model": s.model,
+                 "input_tokens": s.input_tokens, "output_tokens": s.output_tokens, "details": audit.plain(s.details)}
+                for s in self.spans]
+        where = audit.target()
+        audit.submit(lambda: self._write(docs, where))
+
+    def _write(self, docs: list, where: tuple[str, str]) -> None:
+        """Runs on the background writer: the spans, then the usage."""
         try:
-            database = audit.db()
-            database[settings.TRACE_COLLECTION].insert_many(
-                [{"trace_id": self.id, "span_id": s.id, "parent_id": s.parent_id, "seq": s.seq, "name": s.name, "kind": s.kind,
-                  "start_ts": s.started.isoformat(timespec="milliseconds"), "offset_ms": s.offset_ms,
-                  "duration_ms": s.duration_ms, "status": s.status, "error": s.error, "provider": s.provider, "model": s.model,
-                  "input_tokens": s.input_tokens, "output_tokens": s.output_tokens, "details": audit.plain(s.details)}
-                 for s in self.spans], ordered=False)
+            audit.db(where)[settings.TRACE_COLLECTION].insert_many(docs, ordered=False)
         except audit.STORE_ERRORS as exc:
-            audit.store_failed(exc)
-            print(f"[trace] WARNING: couldn't save the trace ({audit.short(exc)})")
+            audit.store_failed(exc, where[0])
+            print(f"[trace] WARNING: couldn't save the trace ({audit.short(exc)})", flush=True)
             if audit.refused(exc):
                 return  # MongoDB is unreachable or refuses the credentials: the usage write would only fail the same way
         try:
-            _record_usage(audit.db(), self)
+            _record_usage(audit.db(where), self)
         except audit.STORE_ERRORS as exc:
-            audit.store_failed(exc)
-            print(f"[usage] WARNING: couldn't record the Perfox usage ({audit.short(exc)})")
+            audit.store_failed(exc, where[0])
+            print(f"[usage] WARNING: couldn't record the Perfox usage ({audit.short(exc)})", flush=True)
 
 
 def _record_usage(database, trace) -> None:
@@ -243,7 +247,7 @@ def _row(doc: dict) -> dict:
 
 
 def get_trace(trace_id: str):
-    database = audit.db()
+    database = audit.read_db()
     rows = [_row(d) for d in database[settings.TRACE_COLLECTION].find({"trace_id": trace_id}).sort("seq", 1)]
     if not rows:
         return None
@@ -256,10 +260,11 @@ def get_trace(trace_id: str):
             "llm_calls": sum(1 for r in rows if r["kind"] == "llm"), "spans": rows}
 
 
-def recent_traces(limit: int = 100) -> list:
-    database = audit.db()
+def recent_traces(limit: int = 100, offset: int = 0) -> list:
+    """Traces newest first; offset skips that many, for paging."""
+    database = audit.read_db()
     spans = database[settings.TRACE_COLLECTION]
-    roots = list(spans.find({"parent_id": None}).sort("_id", -1).limit(limit))
+    roots = list(spans.find({"parent_id": None}).sort("_id", -1).skip(offset).limit(limit))
     ids = [r["trace_id"] for r in roots]
     totals = {g["_id"]: g for g in spans.aggregate([
         {"$match": {"trace_id": {"$in": ids}}},
@@ -274,9 +279,17 @@ def recent_traces(limit: int = 100) -> list:
              "errors": totals[r["trace_id"]]["errors"], "file": files.get(r["trace_id"][:12])} for r in roots]
 
 
+def trace_totals() -> dict:
+    """Over all traces, not just one page: how many there are and their average total time."""
+    found = list(audit.read_db()[settings.TRACE_COLLECTION].aggregate([
+        {"$match": {"parent_id": None}},
+        {"$group": {"_id": None, "count": {"$sum": 1}, "avg_ms": {"$avg": "$duration_ms"}}}]))
+    return {"count": found[0]["count"], "avg_ms": found[0]["avg_ms"]} if found else {"count": 0, "avg_ms": None}
+
+
 def step_stats() -> list:
     """Per step name: how often it ran, its average and slowest time, and the tokens it used in total."""
-    groups = audit.db()[settings.TRACE_COLLECTION].aggregate([
+    groups = audit.read_db()[settings.TRACE_COLLECTION].aggregate([
         {"$group": {"_id": {"name": "$name", "kind": "$kind"}, "runs": {"$sum": 1}, "avg_ms": {"$avg": "$duration_ms"},
                     "max_ms": {"$max": "$duration_ms"}, "input_tokens": {"$sum": {"$ifNull": ["$input_tokens", 0]}},
                     "output_tokens": {"$sum": {"$ifNull": ["$output_tokens", 0]}},

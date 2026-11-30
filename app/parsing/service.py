@@ -17,7 +17,7 @@ from app.parsing.resume.schema import build_prompt, build_schema
 from app.parsing.resume.verify_identity import verify_identity
 
 TIMEOUT_S = 90         # one extraction takes 10-20 s
-MIN_TEXT_CHARS = 40    # less than this is not a readable document
+MIN_TEXT_CHARS = documents.MIN_TEXT_CHARS  # less than this is not a readable document
 JD_TEXT_LIMIT = 20000  # characters of JD text sent when the JD is not a PDF
 
 # Start of the message that says a real resume has no name, email or phone to read. The pipeline asks the recruiter for them.
@@ -122,9 +122,9 @@ def token_counts(usage: dict | None) -> dict | None:
     return {"input_tokens": tokens_in, "output_tokens": tokens_out, "total_tokens": tokens_in + tokens_out}
 
 
-def _readable_text(data: bytes, ext: str, scanned: str) -> tuple[str | None, Failure | None]:
+async def _readable_text(data: bytes, ext: str, scanned: str) -> tuple[str | None, Failure | None]:
     """The file's text, or why it can't be used. `scanned` is the message for a file that is only pictures."""
-    text, has_images, doc_err = documents.extract_text(data, ext)
+    text, has_images, doc_err = await documents.read_text(data, ext)
     if doc_err:
         return None, (422, "UNREADABLE_DOCUMENT", doc_err)
     clean = text.strip()
@@ -134,11 +134,15 @@ def _readable_text(data: bytes, ext: str, scanned: str) -> tuple[str | None, Fai
 
 
 # ── Reading a resume or a JD ──────────────────────────────────────────────────
-async def read_resume(filename: str, ext: str, data: bytes, request_id: str | None = None) -> tuple[dict | None, Failure | None]:
-    """The resume as JSON (with a "usage" key: the tokens Perfox reports), or a failure."""
-    clean, failure = _readable_text(data, ext, "This looks like a scanned image — no text layer found.")
-    if failure:
-        return None, failure
+async def read_resume(filename: str, ext: str, data: bytes, request_id: str | None = None,
+                      text: str | None = None) -> tuple[dict | None, Failure | None]:
+    """The resume as JSON (with a "usage" key: the tokens Perfox reports), or a failure. `text`: the file's text when the caller
+    has already read it (the intake's junk check has), so the file isn't read a second time."""
+    clean = (text or "").strip()
+    if len(clean) < MIN_TEXT_CHARS:  # not given, or too short to go on: read the file itself, which also says why it can't be used
+        clean, failure = await _readable_text(data, ext, "This looks like a scanned image — no text layer found.")
+        if failure:
+            return None, failure
     log.info("resume ext=%s size=%d text_chars=%d", ext, len(data), len(clean))
 
     parsed, usage, failure = await call_perfox(filename, data, ext, clean, build_schema(), build_prompt(date.today()),
@@ -166,7 +170,7 @@ async def read_resume(filename: str, ext: str, data: bytes, request_id: str | No
 
 async def read_jd(filename: str, ext: str, data: bytes, request_id: str | None = None) -> tuple[dict | None, Failure | None]:
     """The job description as JSON (with a "usage" key), or a failure."""
-    clean, failure = _readable_text(data, ext, "This looks like a scanned image - no text layer found")
+    clean, failure = await _readable_text(data, ext, "This looks like a scanned image - no text layer found")
     if failure:
         return None, failure
     if ext != ".pdf":
@@ -184,9 +188,10 @@ async def read_jd(filename: str, ext: str, data: bytes, request_id: str | None =
 
 
 # ── What the pipeline calls ───────────────────────────────────────────────────
-async def parse_resume(name: str, data: bytes, ext: str):
-    """Returns (parsed resume JSON, None) or (None, error message). Records Perfox's token counts on the current trace step."""
-    body, failure = await read_resume(name, ext, data)
+async def parse_resume(name: str, data: bytes, ext: str, text: str | None = None):
+    """Returns (parsed resume JSON, None) or (None, error message). Records Perfox's token counts on the current trace step.
+    text: the file's text when the caller has already read it (see read_resume)."""
+    body, failure = await read_resume(name, ext, data, text=text)
     if failure:
         return None, failure[2]
     body.pop("usage", None)

@@ -4,6 +4,7 @@ import contextvars
 import hmac
 import importlib
 import os
+import re
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
@@ -22,9 +23,21 @@ mcp = FastMCP(
 )
 
 
-# Perfox forwards who is talking as headers on every tool call (X-Sa-End-User-Phone is the recruiter's number on WhatsApp). The tools
-# read it here to remember where to send the outcome of a fill-in form. It is never logged or stored beyond the file's 30 minutes.
+# Perfox forwards who is talking as headers on every tool call (X-Sa-End-User-Phone is the recruiter's number on WhatsApp,
+# X-Sa-End-User-Email the sender's address on email). The tools read them here to remember where to send the outcome of a
+# fill-in form. They are never logged or stored beyond the file's 30 minutes.
 end_user_phone: contextvars.ContextVar = contextvars.ContextVar("end_user_phone", default="")
+end_user_email: contextvars.ContextVar = contextvars.ContextVar("end_user_email", default="")
+_ADDRESS = re.compile(r"^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$")
+
+
+def _sender_email(headers: Headers) -> str:
+    """The address the email came from, only on the email channel: web chat can carry an address too, and there the
+    page shows the form's outcome itself."""
+    if "email" not in headers.get("x-sa-channel", "").lower():
+        return ""
+    address = headers.get("x-sa-end-user-email", "").strip()
+    return address if len(address) <= 254 and _ADDRESS.match(address) else ""
 
 
 class _Endpoint:
@@ -43,13 +56,16 @@ class _Endpoint:
             scope = dict(scope, headers=[(k, v) for k, v in scope["headers"] if k != b"accept"]
                          + [(b"accept", b"application/json, text/event-stream")])
         seen = sorted(k for k in headers.keys() if k.lower().startswith("x-sa-"))
-        if seen:  # names only, never values: shows in the logs whether Perfox sends the end user's details
-            print(f"[mcp] end-user headers from Perfox: {', '.join(seen)}")
+        if seen:  # names only, never values (except the channel, which says nothing about a person)
+            channel = "".join(c for c in headers.get("x-sa-channel", "")[:20] if c.isalnum() or c in "_-")
+            print(f"[mcp] end-user headers from Perfox: {', '.join(seen)}" + (f" (channel {channel})" if channel else ""))
         phone = "".join(headers.get("x-sa-end-user-phone", "").split())
         marker = end_user_phone.set(phone if phone.lstrip("+").isdigit() else "")
+        marker_email = end_user_email.set(_sender_email(headers))
         try:
             await mcp.session_manager.handle_request(scope, receive, send)
         finally:
+            end_user_email.reset(marker_email)
             end_user_phone.reset(marker)
 
 

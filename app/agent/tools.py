@@ -6,7 +6,7 @@ from datetime import date
 
 from app import job_pipeline, pipeline, settings
 from app.agent import chat_bridge, downloads, formatting, forms, intakes
-from app.agent.mcp_app import end_user_phone, mcp
+from app.agent.mcp_app import end_user_email, end_user_phone, mcp
 from app.intake import candidates, corrections, jobs, matching, questlight
 from app.observability import audit, tracing
 from app.parsing.resume.fix_normlization import fix_dates_and_experience
@@ -83,7 +83,7 @@ async def process_resume(file_url: str, file_name: str = "") -> dict:
     """
     token = _upload_token(file_url)
     earlier = intakes.find(file_url)
-    if earlier and earlier.parse_done and earlier.kind == "resume":  # already processed in this chat: say where it stands, don't run it again
+    if earlier and earlier.parse_done:  # already processed in this chat (a resume or a JD): say where it stands, don't run it again
         return _where_it_stands(earlier)
     key = token or intakes.file_key(file_url)
     return await _once(key, lambda: _resume_job(file_url, file_name, key), "process_resume")
@@ -141,7 +141,8 @@ async def _take_resume(name: str, data: bytes, token) -> dict:
     out = formatting.for_agent(result)
     intake = intakes.keep_for_follow_up(state, name, data, result, token)
     if intake:  # the same file can now be followed up: supply what is missing, retry, match roles
-        intake.notify_phone = end_user_phone.get()  # where a fill-in form's outcome is sent (WhatsApp only: no number elsewhere)
+        intake.notify_phone = end_user_phone.get()  # where a fill-in form's outcome is sent: the WhatsApp number,
+        intake.notify_email = end_user_email.get()  # or, on email, the address the resume came from
         out["file_id"] = intake.id
         hint = formatting.next_hint((out["profile"] or {}).get("status"))
         if hint:

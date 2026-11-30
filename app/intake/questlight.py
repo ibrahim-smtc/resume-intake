@@ -9,11 +9,11 @@ from urllib.parse import quote
 import httpx
 
 from app import net
+from app.emails import EMAIL_RE, FIND_EMAIL
 from app.observability import tracing
 
 TIMEOUT_S = 60
 LOOKUP_TIMEOUT_S = 8  # the "is this email already in Questlight?" check: when it is slow the intake goes on without it
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
 MIME = {".pdf": "application/pdf",
         ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
 
@@ -39,7 +39,7 @@ def _clean(value):
     return value.strip() if isinstance(value, str) else value
 
 
-def _valid_date(value) -> bool:
+def valid_date(value) -> bool:
     try:
         date.fromisoformat(str(value)[:10])
         return True
@@ -132,22 +132,22 @@ def build_applicant(parsed: dict, adjusted: list | None = None, gaps: list | Non
 
     # Questlight drops work entries without a start date, so they are not sent. i = the entry's place in the parsed list.
     jobs = [(i, {k: j.get(k) for k in ("jobTitle", "companyName", "startDate", "endDate", "responsibilities", "duration")})
-            for i, j in enumerate(parsed.get("workExperience") or []) if _valid_date(j.get("startDate"))]
+            for i, j in enumerate(parsed.get("workExperience") or []) if valid_date(j.get("startDate"))]
     for _, j in jobs:
-        if not _valid_date(j.get("endDate")):
+        if not valid_date(j.get("endDate")):
             j.pop("endDate", None)
     education = [(i, {k: e.get(k) for k in ("degree", "institution", "graduation_year")})
                  for i, e in enumerate(parsed.get("education") or []) if e.get("degree") or e.get("institution")]
     certs = [{k: c.get(k) for k in ("certificationName", "institution", "dateObtained")}
              for c in parsed.get("certifications") or [] if c.get("certificationName")]
     for c in certs:
-        if not _valid_date(c.get("dateObtained")):
+        if not valid_date(c.get("dateObtained")):
             c.pop("dateObtained", None)
 
     changes = []
     # A job with no usable start date can't be sent (Questlight drops it). The recruiter is asked for its start and end month
     # and year (job_start:N, see corrections.py); with fill=True ("go ahead without it") it is left out, and that is noted.
-    dateless = [(i, j) for i, j in enumerate(parsed.get("workExperience") or []) if isinstance(j, dict) and any(j.values()) and not _valid_date(j.get("startDate"))]
+    dateless = [(i, j) for i, j in enumerate(parsed.get("workExperience") or []) if isinstance(j, dict) and any(j.values()) and not valid_date(j.get("startDate"))]
     if dateless and fill:
         changes.append("1 job had no start date, omitted from profile" if len(dateless) == 1 else f"{len(dateless)} jobs had no start date, omitted from profile")
     else:
@@ -188,7 +188,7 @@ def build_applicant(parsed: dict, adjusted: list | None = None, gaps: list | Non
         "name": parsed.get("name"), "email": parsed.get("email"), "phoneNumber": parsed.get("phoneNumber"),
         "address": parsed.get("address"), "linkedInProfile": parsed.get("linkedInProfile"),
         "portfolio": parsed.get("portfolio"),
-        "dateOfBirth": parsed.get("dateOfBirth") if _valid_date(parsed.get("dateOfBirth")) else None,
+        "dateOfBirth": parsed.get("dateOfBirth") if valid_date(parsed.get("dateOfBirth")) else None,
         "skills": skills, "total_experience": _experience(parsed.get("total_experience")),
         "workExperience": [j for _, j in jobs], "education": [e for _, e in education], "certifications": certs,
         "additionalNotes": "; ".join(notes)[:1000],
@@ -285,6 +285,7 @@ def _problem(resp: httpx.Response) -> str:
 
 
 def api_base() -> str:
+    # Dev for now (temporary); UAT: https://uat-api.quest-light.com/api
     return os.getenv("QUESTLIGHT_BASE_URL", "https://dev-api.quest-light.com/api").rstrip("/")
 
 
@@ -343,10 +344,6 @@ async def create_profile(applicant: dict, name: str, data: bytes, ext: str) -> d
 
 
 # ---------- does this candidate already exist? ----------
-
-# The lookbehind starts a match only where a run of address characters starts, so a long run is scanned once, not once per position.
-FIND_EMAIL = re.compile(r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}")
-
 
 def emails_in(text: str) -> list:
     """The distinct email addresses written in a document's text (lower case, in the order they appear)."""

@@ -33,7 +33,7 @@ def preview(details: dict) -> dict:
 
 # ---------- the steps ----------
 
-def check_input(run: audit.Run, name: str, data, text):
+async def check_input(run: audit.Run, name: str, data, text):
     """Intake checks and "What is it?". Returns (text, ext, verdict, failure)."""
     with tracing.span("intake checks"):
         if data is None:  # pasted into the chat
@@ -51,7 +51,7 @@ def check_input(run: audit.Run, name: str, data, text):
                 return None, None, None, _fail(run, "intake", "empty file")
             if len(data) > settings.MAX_UPLOAD_BYTES:
                 return None, None, None, _fail(run, "intake", f"file is larger than {settings.MAX_UPLOAD_LABEL}")
-            text, has_images, err = documents.extract_text(data, ext)
+            text, has_images, err = await documents.read_text(data, ext)
             if err:
                 return None, None, None, _fail(run, "intake", err)
     with tracing.span("what is it") as s:
@@ -193,7 +193,7 @@ async def process_jd(name: str, data, text: str = "", channel: str = audit.CHANN
 
 
 async def _run(run: audit.Run, name: str, data, text, state) -> dict:
-    text, ext, verdict, failure = check_input(run, name, data, text)
+    text, ext, verdict, failure = await check_input(run, name, data, text)
     if failure:
         return failure
     assert text is not None and ext is not None and verdict is not None  # check_input returns them unless it failed

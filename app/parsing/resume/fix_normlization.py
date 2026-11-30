@@ -8,6 +8,8 @@ Post-processing normalization for parsed resumes:
 import re
 from datetime import date
 
+from app.emails import FIND_EMAIL
+
 
 def _to_date(value, today: date) -> date | None:
     """Safely parses an ISO date string (YYYY-MM-DD) and clamps future dates to today."""
@@ -73,8 +75,6 @@ def fix_dates_and_experience(parsed: dict, today: date) -> dict:
     return parsed
 
 
-# Starts only where a run of address characters starts: without the lookbehind every position of a long run is tried, which is quadratic.
-EMAIL_RE = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.]+")
 # A run of digits with the usual separators, on one line (so digits on the next line are never joined on). Whether it is
 # really a phone number is decided in find_phone().
 PHONE_RE = re.compile(r"\+?\(?\d[\d ().\t-]{8,}\d")
@@ -155,7 +155,7 @@ def check_required(parsed: dict, text: str) -> tuple[dict, list[str]]:
     # 1. Email fallback via regex
     current_email = str(parsed.get("email") or "").strip()
     if not current_email or "@" not in current_email:
-        email_match = EMAIL_RE.search(text)
+        email_match = FIND_EMAIL.search(text)
         if email_match:
             parsed["email"] = email_match.group(0).strip()
 

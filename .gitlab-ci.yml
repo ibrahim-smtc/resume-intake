@@ -1,0 +1,96 @@
+# resume-agent-mcp CI (dev-ops/discussions#249).
+# A push to `main` builds the image, smoke-tests it, pushes it to smtc2024registry, scans the pushed tag
+# with trivy, then writes the new tag into the Questlight gitops branch (core repo, gitops/nonprod,
+# k8s/nonprod/uat/resume-agent-mcp.yaml). ArgoCD app cpe-questlight-uat rolls it on CloudPe non-prod.
+# Rules use $CI_COMMIT_BRANCH, which is empty on merge-request pipelines, so an MR can never push an
+# unbuilt tag into gitops. GITOPS_WRITE_TOKEN is masked + protected; `main` is protected.
+stages:
+  - build
+  - scan
+  - deploy
+
+docker_build_main:
+  stage: build
+  image: docker:24.0
+  services:
+    - name: docker:24.0.2-dind
+      entrypoint: ["env", "-u", "DOCKER_HOST"]
+      command: ["dockerd-entrypoint.sh"]
+  variables:
+    DOCKER_HOST: tcp://docker:2375/
+    DOCKER_TLS_CERTDIR: ""
+  script:
+    - 'DATE1=$(date +%Y%m%d%H%M)'
+    - 'IMG="$CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG-$DATE1-$CI_COMMIT_SHA-$CI_PIPELINE_ID"'
+    - 'echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"'
+    - 'docker build -t "$IMG" -f Dockerfile .'
+    - 'docker run --rm --entrypoint sh "$IMG" -c "test ! -e /srv/.env" || { echo "a .env file is baked into the image; env must come from Vault"; exit 1; }'
+    - 'docker run -d --name smoke -e SKIP_DOTENV=1 "$IMG"'
+    - 'for i in $(seq 1 30); do if docker exec smoke python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen(\"http://127.0.0.1:8000/parsing/health\", timeout=3).status == 200 else 1)" 2>/dev/null; then echo "smoke ok after $i tries"; break; fi; if [ "$i" = 30 ]; then docker logs smoke; exit 1; fi; sleep 2; done'
+    - 'docker rm -f smoke'
+    - 'docker push "$IMG"'
+    - 'echo "$IMG" > dockerimagename.txt'
+  artifacts:
+    paths:
+      - dockerimagename.txt
+    expire_in: 1 week
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
+trivy_scan_main:
+  stage: scan
+  needs: [docker_build_main]
+  image:
+    name: mirror.gcr.io/aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+    entrypoint: [""]
+  variables:
+    GIT_STRATEGY: none
+    TRIVY_NO_PROGRESS: "true"
+  script:
+    - 'export TRIVY_USERNAME="$CI_REGISTRY_USER" TRIVY_PASSWORD="$CI_REGISTRY_PASSWORD"'
+    - 'IMG=$(cat dockerimagename.txt)'
+    - 'trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 --format table --output trivy_scan_report.txt "$IMG"'
+    - 'trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 --format json --output trivy_scan_report.json "$IMG"'
+    - 'tail -n 40 trivy_scan_report.txt'
+  artifacts:
+    when: always
+    paths:
+      - trivy_scan_report.txt
+      - trivy_scan_report.json
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
+gitops_deploy_cloudpe_uat:
+  stage: deploy
+  needs: [docker_build_main, trivy_scan_main]
+  image:
+    name: alpine/git
+    entrypoint: [""]
+  variables:
+    GIT_STRATEGY: none
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  script:
+    - 'NEWIMG=$(cat dockerimagename.txt)'
+    - 'echo "deploying image $NEWIMG"'
+    - 'MANIFEST=k8s/nonprod/uat/resume-agent-mcp.yaml'
+    - 'rm -rf gitops && git clone --depth 1 --branch gitops/nonprod https://oauth2:${GITOPS_WRITE_TOKEN}@gitlab.skill-mine.com/skillmine-dev/oct8/questlight/backend/core.git gitops'
+    - 'cd gitops'
+    - 'git config user.email ci@skill-mine.com && git config user.name gitlab-ci'
+    - 'grep -q "image: ${CI_REGISTRY_IMAGE}:" "$MANIFEST" || { echo "no image line for ${CI_REGISTRY_IMAGE} in $MANIFEST"; exit 1; }'
+    - 'sed -i "s#image: ${CI_REGISTRY_IMAGE}:.*#image: ${NEWIMG}#" "$MANIFEST"'
+    - 'git add -A'
+    - 'if git diff --cached --quiet; then echo "no image change for ${CI_PROJECT_NAME}"; exit 0; fi'
+    - 'git commit -m "gitops(cloudpe): ${CI_PROJECT_NAME} uat -> ${NEWIMG} [skip ci]"'
+    - |
+      for attempt in 1 2 3 4 5 6 7 8 9 10; do
+        if git push -q origin HEAD:gitops/nonprod; then echo "gitops updated on attempt $attempt"; break; fi
+        if [ "$attempt" = 10 ]; then echo "ERROR: gitops push failed after 10 attempts"; exit 1; fi
+        echo "gitops push rejected on attempt $attempt, another repo pushed first; retrying"
+        sleep $(( attempt * 2 + CI_JOB_ID % 5 ))
+        git fetch -q origin gitops/nonprod && git reset -q --hard FETCH_HEAD
+        sed -i "s#image: ${CI_REGISTRY_IMAGE}:.*#image: ${NEWIMG}#" "$MANIFEST"
+        git add -A
+        if git diff --cached --quiet; then echo "no image change"; break; fi
+        git commit -m "gitops(cloudpe): ${CI_PROJECT_NAME} uat -> ${NEWIMG} [skip ci]"
+      done

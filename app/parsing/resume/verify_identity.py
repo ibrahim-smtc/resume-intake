@@ -2,7 +2,8 @@
 import re
 from difflib import SequenceMatcher
 
-from app.parsing.resume.fix_normlization import EMAIL_RE, phone_numbers
+from app.emails import FIND_EMAIL
+from app.parsing.resume.fix_normlization import phone_numbers
 
 MATCH_AT = 0.85   # how alike two spellings must be (0 to 1) before one is taken for a misreading of the other
 TOP_LINES = 15    # a name is read from the top of the document only
@@ -34,7 +35,7 @@ def _fix_name(name, text: str) -> str | None:
 
 def _emails_in(text: str) -> list[str]:
     found: list[str] = []
-    for match in EMAIL_RE.finditer(re.sub(r"\s*@\s*", "@", text)):  # "name @ site.com" and a break after the @ still count
+    for match in FIND_EMAIL.finditer(re.sub(r"\s*@\s*", "@", text)):  # "name @ site.com" and a break after the @ still count
         email = match.group(0).rstrip(".,;:)")
         if email and email not in found:
             found.append(email)

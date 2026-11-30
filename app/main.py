@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app import settings, pipeline, tasks
 from app.agent import chat_bridge, forms, intakes, mcp_app, tool_guide
+from app.intake import documents
 from app.observability import audit, llm_usage, tracing
 from app.parsing.router import router as parsing_router
 from app.security import AccessGuard
@@ -24,13 +25,17 @@ def _prepare_mongodb() -> None:
 @contextlib.asynccontextmanager
 async def lifespan(_app):
     """Creates the MongoDB collections and indexes in the background (so a MongoDB that is down never delays startup), then runs
-    the MCP session manager. On the way out, the queued LLM usage is written."""
+    the MCP session manager. On the way out, the queued audit rows, traces and LLM usage are written."""
     setup = asyncio.create_task(asyncio.to_thread(_prepare_mongodb))
+    reader = asyncio.create_task(asyncio.to_thread(documents.start_pdf_reader))
     try:
         async with mcp_app.lifespan(_app):
             yield
     finally:
         await setup
+        await reader
+        documents.stop_pdf_readers()
+        await asyncio.to_thread(audit.flush)
         await asyncio.to_thread(llm_usage.flush)
 
 
@@ -178,11 +183,6 @@ def form_submit_result(token: str, job: str):
 
 
 def _store_unavailable(exc: Exception) -> HTTPException:
-    print(f"[audit] WARNING: the log pages can't read MongoDB ({audit.short(exc)})")  # short() leaves out credentials
-    return HTTPException(status_code=503, detail="audit store unavailable")
-
-
-def _store_unavailable(exc: Exception) -> HTTPException:
     """The audit store can't be read (MongoDB down or refusing): a clear 503 for the page, not a stack trace. Uploads don't depend on it."""
     audit.store_failed(exc)
     print(f"[audit] WARNING: couldn't read the audit store ({audit.short(exc)})")
@@ -197,10 +197,22 @@ def log_rows(limit: int = 200):
         raise _store_unavailable(exc) from None
 
 
-@app.get("/api/traces")
-def trace_list(limit: int = 100):
+@app.get("/api/runs")
+def log_runs(limit: int = 20, offset: int = 0):
+    """One page of runs (one per resume), newest first, each with its steps; total is the count of all runs."""
     try:
-        return {"traces": tracing.recent_traces(max(1, min(limit, 500))), "steps": tracing.step_stats()}
+        return {"summary": audit.summary(), "total": audit.run_total(),
+                "runs": audit.runs_page(max(1, min(limit, 200)), max(0, offset))}
+    except audit.STORE_ERRORS as exc:
+        raise _store_unavailable(exc) from None
+
+
+@app.get("/api/traces")
+def trace_list(limit: int = 100, offset: int = 0):
+    """One page of traces, newest first; totals and steps are over all traces."""
+    try:
+        return {"traces": tracing.recent_traces(max(1, min(limit, 500)), max(0, offset)),
+                "totals": tracing.trace_totals(), "steps": tracing.step_stats()}
     except audit.STORE_ERRORS as exc:
         raise _store_unavailable(exc) from None
 

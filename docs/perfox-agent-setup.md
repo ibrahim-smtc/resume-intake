@@ -210,6 +210,21 @@ gets its own link. This is the only link the email variant may contain.
 - Set `PUBLIC_BASE_URL` on the app: without it `form_url` is `/fill/<token>` with no host and doesn't open from an email.
 - The link expires after 30 minutes and does not survive an app restart. The page then says to send the resume again.
 
+### Telling an email sender how their form ended (optional)
+
+When the form creates the profile, our server emails the result (candidate, Questlight code, top roles) to the address the
+resume came from, through Perfox's `POST /api/v1/outbound`:
+
+1. Add `PERFOX_AGENT_ID=<the agent's id>` to the environment and redeploy. Without it nothing is sent and nothing else changes.
+2. The same key as the WhatsApp message is used, so it needs the `conversations:write` scope (see the section above).
+3. The agent needs its Email trigger (with the inbox address) and an Email Sender node; both are already there. The email goes
+   out from the trigger's address.
+4. The address comes from Perfox's `X-Sa-End-User-Email` header, and only when `X-Sa-Channel` says email. The log line
+   `[mcp] end-user headers from Perfox: ...` shows the channel.
+
+It arrives as a new email, not a reply in the same thread (Perfox sets the subject). It is sent once per file; a refusal only means
+no email, and the page still shows the result. The audit log records `notify_email` as sent, failed or skipped, never the address.
+
 ### Long resumes: the agent may be told "still working"
 
 Perfox stops waiting for a tool call after **30 s**, whatever the integration's Timeout says (the Perfox run log shows
