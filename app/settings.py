@@ -51,3 +51,5 @@ AUDIT_COLLECTION = os.getenv("MONGODB_AUDIT_COLLECTION") or "audit_log"
 TRACE_COLLECTION = os.getenv("MONGODB_TRACE_COLLECTION") or "trace_spans"
 USAGE_EVENTS_COLLECTION = os.getenv("MONGODB_USAGE_EVENTS_COLLECTION") or "llm_perfox_usage_events"
 USAGE_DAILY_COLLECTION = os.getenv("MONGODB_USAGE_DAILY_COLLECTION") or "llm_perfox_usage_daily"
+BULK_BATCH_COLLECTION = os.getenv("MONGODB_BULK_BATCH_COLLECTION") or "bulk_batches"  # bulk resumes by email (app/agent/bulk.py)
+BULK_FILE_COLLECTION = os.getenv("MONGODB_BULK_FILE_COLLECTION") or "bulk_files"

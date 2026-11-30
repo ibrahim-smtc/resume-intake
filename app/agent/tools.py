@@ -5,7 +5,7 @@ import os
 from datetime import date
 
 from app import job_pipeline, pipeline, settings
-from app.agent import chat_bridge, downloads, formatting, forms, intakes
+from app.agent import bulk, chat_bridge, downloads, formatting, forms, intakes
 from app.agent.mcp_app import end_user_email, end_user_phone, mcp
 from app.intake import candidates, corrections, jobs, matching, questlight
 from app.observability import audit, tracing
@@ -88,6 +88,28 @@ async def process_resume(file_url: str, file_name: str = "") -> dict:
         return _where_it_stands(earlier)
     key = token or intakes.file_key(file_url)
     return await _once(key, lambda: _resume_job(file_url, file_name, key), "process_resume")
+
+
+@mcp.tool()
+async def queue_resumes(files: list[dict[str, str]]) -> dict:
+    """Take in SEVERAL resumes from ONE email at once (email only). Use this instead of process_resume when an email has 2 or
+    more attachments. files is a list of {"file_url": ..., "file_name": ...}, one per attachment, URLs exactly as received.
+
+    It answers at once: the files are read one by one in the background and the sender gets ONE summary email when all are
+    done (profiles created, already in Questlight, and a fill-in link for each resume with missing details). Reply briefly that
+    you got N resumes and a summary email will follow. Do NOT call process_resume for these files as well.
+
+    If the result says reason "no_sender", there is no sender address to send the summary to: call process_resume for each file instead."""
+    sender = end_user_email.get()
+    if not sender:  # the summary goes to the address the email came from; on any other channel there is none
+        return {"ok": False, "reason": "no_sender",
+                "next": "there is no email sender to send a summary to: call process_resume once for each file instead"}
+    try:
+        return await bulk.queue(files, sender)
+    except audit.STORE_ERRORS as exc:
+        print(f"[bulk] WARNING: couldn't queue a batch ({audit.short(exc)})", flush=True)
+        return {"ok": False, "reason": "unavailable",
+                "next": "the batch store is down: call process_resume once for each file instead"}
 
 
 async def _resume_job(file_url: str, file_name: str, token) -> dict:

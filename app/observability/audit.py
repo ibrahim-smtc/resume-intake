@@ -110,6 +110,8 @@ def _create_indexes(database) -> None:
     database[settings.USAGE_EVENTS_COLLECTION].create_index([("trace_id", ASCENDING), ("span_id", ASCENDING)], unique=True)
     database[settings.USAGE_EVENTS_COLLECTION].create_index("ts")
     database[settings.USAGE_DAILY_COLLECTION].create_index([("day", ASCENDING), ("provider", ASCENDING), ("model", ASCENDING)], unique=True)
+    from app.agent import bulk  # here, not at the top: bulk imports this module
+    bulk.create_indexes(database)
 
 
 def ensure_schema() -> None:

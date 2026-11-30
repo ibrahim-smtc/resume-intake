@@ -57,6 +57,7 @@ See [`.env.example`](.env.example) for the complete list. Key variables:
 | `PERFOX_WEBHOOK_URL`, `PERFOX_WEBHOOK_SECRET` | Connects the web chat UI (`/api/chat`) to the Perfox webhook trigger |
 | `PERFOX_WHATSAPP_FROM`, `PERFOX_MESSAGING_KEY` | Optional WhatsApp notification after `/fill/{token}` submission |
 | `PERFOX_AGENT_ID` | Optional. The resume agent's Perfox id: emails the `/fill/{token}` result to whoever emailed the resume |
+| `BULK_MAX_FILES` | Optional. The most files taken from one email with several resumes (default 20). The summary email needs `PERFOX_AGENT_ID` |
 | `APP_PASSWORD` | Optional HTTP Basic Auth password protecting UI and JSON routes |
 
 ## Deploying to a company cloud or container
@@ -70,7 +71,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 `run.py` is for development only (it binds to 127.0.0.1 and reloads on change). Configuration is by environment variables only (see [`.env.example`](.env.example)); no `.env` file is needed in a container (one is only read if it exists). Logs go to stdout and stderr.
 
-**Run exactly one replica with one worker.** The agent's working state lives in the memory of the process: the files it is working on, the fill-in form links, the "still working, call again" bookkeeping and the job and candidate caches. A second worker or replica would not see another's state (Perfox's tool calls cannot be pinned to one instance), so a follow-up call would answer "no file found for that reference". Running more than one needs that state moved to a shared store such as Redis first. A restart loses whatever was in progress (files are kept for 30 minutes anyway); a recruiter just sends the file again.
+**Run exactly one replica with one worker.** The agent's working state lives in the memory of the process: the files it is working on, the fill-in form links, the "still working, call again" bookkeeping and the job and candidate caches. A second worker or replica would not see another's state (Perfox's tool calls cannot be pinned to one instance), so a follow-up call would answer "no file found for that reference". Running more than one needs that state moved to a shared store such as Redis first. A restart loses whatever was in progress (files are kept for 30 minutes anyway); a recruiter just sends the file again. Resumes sent in bulk by email are the exception: their queue is kept in MongoDB, so after a restart the worker carries on and the summary email still goes out (the fill-in links in it still die with a restart).
 
 **Settings that must be set** (the defaults suit development, not production):
 
@@ -82,10 +83,10 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 | `MCP_TOKEN` | Bearer token required on `POST /mcp` (register the same value in the Perfox integration) |
 | `APP_PASSWORD` | Without it the pages, the audit log and the upload APIs are open to anyone who can reach the URL. `/parsing/*` has no login in any case: keep it off the public internet, or put the company's SSO or ingress authentication in front |
 | `MCP_FILE_HOSTS` | Comma-separated hosts the agent may download resumes from (Perfox's file storage host; the `[mcp] downloaded N bytes from <host>` log line shows it). **Set it in every deployment**: empty means any https host, including addresses inside the company network |
-| `MONGODB_URI` | Connection string of the MongoDB that holds the audit log, traces and Perfox usage (default `mongodb://localhost:27017`). Hosts, replica set, SRV, credentials, TLS, pool size and timeouts all go in the string. Use a MongoDB with authentication turned on, and keep the string out of git and logs. The user needs read and write on the database; the app creates its four collections and their indexes itself on first use (if the user may not create indexes, it prints one warning and carries on, and a DBA can create them). A MongoDB that is down, or credentials that are refused, are given up on after 5 s (set `serverSelectionTimeoutMS` in the string to change that) and are not tried again for 60 s, so intake carries on without logging instead of stalling; each skipped write prints an `[audit] WARNING` line, and `/log` and `/trace` answer 503 meanwhile |
+| `MONGODB_URI` | Connection string of the MongoDB that holds the audit log, traces and Perfox usage (default `mongodb://localhost:27017`). Hosts, replica set, SRV, credentials, TLS, pool size and timeouts all go in the string. Use a MongoDB with authentication turned on, and keep the string out of git and logs. The user needs read and write on the database; the app creates its six collections and their indexes itself on first use (if the user may not create indexes, it prints one warning and carries on, and a DBA can create them). A MongoDB that is down, or credentials that are refused, are given up on after 5 s (set `serverSelectionTimeoutMS` in the string to change that) and are not tried again for 60 s, so intake carries on without logging instead of stalling; each skipped write prints an `[audit] WARNING` line, and `/log` and `/trace` answer 503 meanwhile |
 | `MONGODB_DB` | Database name. Default: the database named in the URI, else `questlight_local`: set it to the production database |
 
-**MongoDB collections.** The app creates these, and their indexes, on first use; they hold no resume text or candidate details (times are stored in IST, with the +05:30 offset):
+**MongoDB collections.** The app creates these, and their indexes, on first use; apart from the two `bulk_` ones (see below), they hold no resume text or candidate details (times are stored in IST, with the +05:30 offset):
 
 | Collection | Holds | Indexes |
 |---|---|---|
@@ -93,8 +94,10 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 | `trace_spans` | one document per step of a run (timing, status, tokens) | `(trace_id, seq)`, `parent_id` |
 | `llm_perfox_usage_events` | one document per Perfox parse call (tokens, duration, status) | `(trace_id, span_id)` unique, `ts` |
 | `llm_perfox_usage_daily` | the usage rolled up per day, provider and model | `(day, provider, model)` unique |
+| `bulk_batches` | one document per bulk email: the sender's address, status, the summary email's outcome. Removed after 14 days | `status`, `created` (TTL 14 days) |
+| `bulk_files` | one document per file of a bulk email: its name and, **only until it is read**, the file itself; then its outcome (candidate name and Questlight ID, what is missing). Removed after 14 days | `(status, created, seq)`, `batch_id`, `created` (TTL 14 days) |
 
-Collection names can be changed with `MONGODB_AUDIT_COLLECTION`, `MONGODB_TRACE_COLLECTION`, `MONGODB_USAGE_EVENTS_COLLECTION` and `MONGODB_USAGE_DAILY_COLLECTION`.
+Collection names can be changed with `MONGODB_AUDIT_COLLECTION`, `MONGODB_TRACE_COLLECTION`, `MONGODB_USAGE_EVENTS_COLLECTION`, `MONGODB_USAGE_DAILY_COLLECTION`, `MONGODB_BULK_BATCH_COLLECTION` and `MONGODB_BULK_FILE_COLLECTION`.
 
 **Questlight's AI cost dashboards (optional).** Each Perfox parse call can also be written to Questlight's shared `llm_usage_events` and `llm_usage_daily` collections, in the schema Questlight's own services use. Off until both `LLM_USAGE_MONGO_URL` and `LLM_USAGE_DB_NAME` are set. The app never creates those collections or their indexes: run Questlight's `scripts/create-llm-usage-indexes.js` on that database first. The MongoDB user needs only insert and update on the two collections. Events are queued and written in the background, so a parse never waits for this MongoDB. When a write fails, the events are printed as `LLM_USAGE_EVENT {json}` lines (with `not_written` naming what is missing) and that MongoDB is skipped for 30 s. No cost is recorded, because Perfox doesn't report one.
 
