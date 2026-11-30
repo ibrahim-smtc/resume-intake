@@ -239,12 +239,16 @@ def missing_required(applicant: dict) -> list:
     """Fields this resume lacks that a profile needs. Empty list means the profile can be created.
     Work experience is never blocking: Questlight accepts workExperience: [], so a fresher and a resume whose jobs
     lack parseable start dates both go through (the jobs that could not be sent are not silently lost: they stay in
-    the parsed JSON and on the trace)."""
+    the parsed JSON and on the trace).
+    Address is required too: Questlight's profile form marks it mandatory, so a profile made here without one could not
+    be saved again from Update Profile. Like name and email it is never filled in with "Not specified" (fill=True)."""
     missing = []
     if not str(applicant.get("name") or "").strip():
         missing.append("name")
     if not EMAIL_RE.match(str(applicant.get("email") or "")):
         missing.append("email")
+    if not str(applicant.get("address") or "").strip():
+        missing.append("address")
     for field in ("skills", "education"):
         if not applicant.get(field):
             missing.append(field)
