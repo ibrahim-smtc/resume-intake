@@ -156,7 +156,16 @@
     .chip { display: none; align-items: center; gap: 14px; margin: 2px 4px 10px 56px; padding: 8px 8px 8px 8px; width: fit-content; max-width: calc(100% - 64px);
       background: #f3f5f8; border: 1px solid #e3e8ee; border-radius: 14px; font-size: 15px; }
     .chip.on { display: flex; }
-    .chip #chip-name { min-width: 0; }
+    .chip #chip-name { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+    .filelist { display: flex; flex-direction: column; gap: 8px; }
+    .batch-head { font-weight: 500; }
+    .brow { padding: 10px 0; border-top: 1px solid rgba(120, 134, 150, .25); }
+    .brow .bstate { margin-top: 4px; color: var(--muted); }
+    .brow .bstate.ok { color: #1c7c3a; }
+    .brow .bstate.warn { color: #a15c00; }
+    .brow .bstate.bad { color: var(--red); }
+    .brow .fillform { margin-top: 10px; }
+    .batch-head, .batch-head + .brow { margin-bottom: 4px; }
     .chip button { all: unset; cursor: pointer; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; color: #52606f; flex: none; }
     .chip button:hover { background: #d9e2ec; }
     .row { display: flex; align-items: flex-end; gap: 10px; }
@@ -286,8 +295,8 @@
         <div class="chip" id="chip"><span id="chip-name"></span><button type="button" id="chip-x" aria-label="Remove the attached file">
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button></div>
         <div class="row">
-          <input id="picker" type="file" accept=".pdf,.docx,.txt,.doc" hidden>
-          <button class="round" id="plus" type="button" aria-label="Attach a resume (PDF or DOCX)" title="Attach a resume (PDF or DOCX)">
+          <input id="picker" type="file" accept=".pdf,.docx,.txt,.doc" multiple hidden>
+          <button class="round" id="plus" type="button" aria-label="Attach resumes (PDF or DOCX), one or several" title="Attach resumes (PDF or DOCX), one or several">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
           </button>
           <textarea id="text" rows="1" placeholder="Type a message, or click + to attach a resume" aria-label="Message"></textarea>
@@ -295,7 +304,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
           </button>
         </div>
-        <div class="hint">A resume (PDF, DOCX) or a job description (PDF, DOCX, TXT, DOC), up to <span id="max-mb">5</span> MB. Drag and drop anywhere on this page. Type /tools to see what I can do.</div>
+        <div class="hint">A resume (PDF, DOCX) or a job description (PDF, DOCX, TXT, DOC), up to <span id="max-mb">5</span> MB. Attach one or several; drag and drop anywhere on this page. Type /tools to see what I can do.</div>
       </form>
     </div>
   </div>
@@ -315,13 +324,15 @@
     const chip = document.getElementById("chip");
     const chipName = document.getElementById("chip-name");
     let maxMb = 5;         // the server's upload limit, read from /api/config (4 or 5)
-    let attached = null;   // the resume waiting to be sent
+    let maxFiles = 20;     // the most files taken at once, read from /api/config
+    let attached = [];     // the files waiting to be sent: one goes through the chat, several go through the batch queue
     let busy = false;      // the parser takes one file at a time, so one upload at a time
     let agentMode = false; // true when the server has a Perfox webhook: the text box then talks to the agent
     const sessionId = (window.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)).replace(/-/g, "");
     fetch("/api/config").then(r => r.json()).then(c => {
       agentMode = !!c.agent;
       if (c.max_mb) { maxMb = c.max_mb; document.getElementById("max-mb").textContent = maxMb; }
+      if (c.max_files) maxFiles = c.max_files;
     }).catch(() => {});
 
     function el(tag, content, cls) {
@@ -333,18 +344,22 @@
 
     // ---- attaching a file: the + button, drag and drop ----
     plus.addEventListener("click", () => picker.click());
-    picker.addEventListener("change", () => { if (picker.files[0]) attach(picker.files[0]); picker.value = ""; });
-    document.getElementById("chip-x").addEventListener("click", () => { attached = null; renderChip(); text.focus(); });
+    picker.addEventListener("change", () => { if (picker.files.length) attach(Array.from(picker.files)); picker.value = ""; });
+    document.getElementById("chip-x").addEventListener("click", () => { attached = []; renderChip(); text.focus(); });
 
     ["dragenter", "dragover"].forEach(t => frame.addEventListener(t, e => { e.preventDefault(); frame.classList.add("dragging"); }));
     ["dragleave", "drop"].forEach(t => frame.addEventListener(t, e => { if (t === "drop" || e.target === frame) frame.classList.remove("dragging"); }));
-    frame.addEventListener("drop", e => { e.preventDefault(); if (e.dataTransfer.files[0]) attach(e.dataTransfer.files[0]); });
+    frame.addEventListener("drop", e => { e.preventDefault(); if (e.dataTransfer.files.length) attach(Array.from(e.dataTransfer.files)); });
 
-    function attach(file) {
-      const problem = fileProblem(file);
-      if (problem) { startChat(); addBot(el("div", problem, "err")); return; }
+    function attach(files) {
       startChat();
-      attached = file;
+      for (const file of files) {
+        const problem = fileProblem(file);
+        if (problem) { addBot(el("div", problem, "err")); continue; }
+        if (attached.some(a => a.name === file.name && a.size === file.size)) continue;   // the same file twice
+        if (attached.length >= maxFiles) { addBot(el("div", `I can take up to ${maxFiles} files at once; the rest were left out.`, "err")); break; }
+        attached.push(file);
+      }
       renderChip();
       text.focus();
     }
@@ -357,9 +372,12 @@
     }
 
     function renderChip() {
-      chip.classList.toggle("on", !!attached);
-      chipName.replaceChildren(...(attached ? [fileItem(attached)] : []));
-      text.placeholder = attached ? "Press Enter to send" : "Type a message, or click + to attach a resume";
+      chip.classList.toggle("on", attached.length > 0);
+      const shown = attached.slice(0, 3).map(fileItem);
+      if (attached.length > 3) shown.push(el("span", "and " + (attached.length - 3) + " more", "fname"));
+      chipName.replaceChildren(...shown);
+      text.placeholder = attached.length > 1 ? "Press Enter to send all " + attached.length
+        : attached.length ? "Press Enter to send" : "Type a message, or click + to attach a resume";
     }
 
     // ---- sending ----
@@ -371,7 +389,7 @@
     form.addEventListener("submit", e => {
       e.preventDefault();
       const typed = text.value.trim();
-      if (!attached && /^\/(tools|help)$/i.test(typed)) {   // answered here, never sent to the agent; works while a resume is processing too
+      if (!attached.length && /^\/(tools|help)$/i.test(typed)) {   // answered here, never sent to the agent; works while a resume is processing too
         startChat(); addUser(typed);
         text.value = ""; text.style.height = "auto";
         showTools();
@@ -379,13 +397,14 @@
       }
       if (busy) return;
       const words = text.value.trim();
-      if (!attached && !words) return;
+      if (!attached.length && !words) return;
       startChat();
       if (words) addUser(words);
       text.value = ""; text.style.height = "auto";
-      const f = attached; attached = null; renderChip();
-      if (agentMode) chat(words, f);
-      else if (f) run(f);
+      const files = attached; attached = []; renderChip();
+      if (files.length > 1) batch(files);   // several resumes: one at a time, in the background (app/agent/bulk.py)
+      else if (agentMode) chat(words, files[0] || null);
+      else if (files[0]) run(files[0]);
       else addBot(el("div", "For now I can only take in resumes: click + to attach a PDF or DOCX."));
     });
 
@@ -470,6 +489,109 @@
       }
       setBusy(false);
       bubble.parentElement.scrollIntoView({ block: "start" });
+    }
+
+    // ---- several resumes at once: POST /api/bulk queues them, then GET /api/bulk/<id> is asked until each one is done ----
+    function outcomeOf(row) {   // [what to say, colour] for one file
+      const r = row.result || {};
+      if (row.status === "downloading" || row.status === "queued") return ["Waiting for its turn…", ""];
+      if (row.status === "running") return ["Reading it…", ""];
+      const who = r.candidate_id ? " (" + r.candidate_id + ")" : "";
+      switch (r.outcome) {
+        case "created": return ["Profile created" + who + (r.candidate ? " for " + r.candidate : "") + (r.top_role ? ". Top role: " + r.top_role : ""), "ok"];
+        case "duplicate": return ["Already in Questlight" + who + ", nothing changed.", "ok"];
+        case "not_created": return r.form_url
+          ? ["Missing: " + ((r.missing || []).join(", ") || "some details") + ". Fill it in below.", "warn"]
+          : ["Not created: " + (r.message || "details are missing"), "warn"];
+        case "job": return [r.job_status === "created" ? "A job description: job created (" + r.job_id + ")."
+          : "A job description: no job created yet" + ((r.missing || []).length ? ", missing " + r.missing.join(", ") : "") + ".", "ok"];
+        case "skipped": return ["Skipped: " + (r.reason || r.message || "no profile was created"), "warn"];
+        case "junk": return ["Not a resume, skipped.", "warn"];
+        case "needs_review": return ["Unclear whether it is a resume: please check it by hand.", "warn"];
+        case "error": return ["Could not be processed: " + (r.error || "unknown error"), "bad"];
+        default: return ["Not created: " + (r.message || "please try it again"), "bad"];
+      }
+    }
+
+    async function batch(files) {
+      const sent = el("div", undefined, "filelist");
+      files.forEach(f => sent.appendChild(fileItem(f)));
+      addUser(sent);
+      const head = el("div", undefined, "working");
+      head.append(el("div", undefined, "spin"), el("span", "Reading " + files.length + " files one by one. Keep this page open: each result appears below."));
+      const rows = files.map(f => {
+        const row = el("div", undefined, "brow"), state = el("div", "Waiting for its turn…", "bstate");
+        row.append(el("div", f.name, "fname"), state);
+        return { row, state, formOpened: false };
+      });
+      const box = el("div");
+      box.append(head, ...rows.map(r => r.row));
+      const bubble = addBot(box);
+      setBusy(true);
+
+      const stop = message => {   // the end of the batch: the head says how it went
+        head.className = "";
+        head.replaceChildren(el("span", message, "batch-head"));
+        setBusy(false);
+      };
+      let id;
+      try {
+        const body = new FormData();
+        files.forEach(f => body.append("files", f));
+        const resp = await fetch("/api/bulk", { method: "POST", body });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || "HTTP " + resp.status);
+        id = data.batch_id;
+      } catch (err) {
+        rows.forEach(r => r.row.remove());
+        head.className = "";
+        head.replaceChildren(el("div", "I couldn't queue those files: " + err.message, "err"));
+        setBusy(false);
+        return;
+      }
+
+      let failures = 0;
+      const started = Date.now();
+      for (;;) {
+        await new Promise(done => setTimeout(done, 2500));
+        let data;
+        try {
+          const resp = await fetch("/api/bulk/" + encodeURIComponent(id));
+          if (!resp.ok) throw new Error("HTTP " + resp.status);
+          data = await resp.json();
+          failures = 0;
+        } catch (err) {
+          if (++failures >= 5) { stop("I lost touch with the server (" + err.message + "). The files may still be processed: check the audit log."); return; }
+          continue;
+        }
+        let waiting = 0, made = 0, forms = 0;
+        (data.file_rows || []).forEach((file, n) => {
+          const shown = rows[n];
+          if (!shown) return;
+          const [say, colour] = outcomeOf(file);
+          shown.state.textContent = say;
+          shown.state.className = "bstate " + colour;
+          if (file.status !== "done") waiting++;
+          if ((file.result || {}).outcome === "created") made++;
+          const token = window.FillForm ? FillForm.tokenIn((file.result || {}).form_url) : null;
+          if (token) {
+            forms++;
+            if (!shown.formOpened) {   // drawn once: the poll must not redraw a form the recruiter is typing into
+              shown.formOpened = true;
+              const formBox = el("div");
+              shown.row.appendChild(formBox);
+              FillForm.open(formBox, token);
+            }
+          }
+        });
+        scrollDown();
+        if (!waiting) {
+          stop(made + " of " + files.length + " profiles created" + (forms ? "; " + forms + " need details (fill the forms below within 30 minutes)." : "."));
+          bubble.parentElement.scrollIntoView({ block: "start" });
+          return;
+        }
+        if (Date.now() - started > 40 * 60 * 1000) { stop("This is taking too long. The rest may still finish: check the audit log."); return; }
+      }
     }
 
     // A small, safe markdown reader for the agent's replies: paragraphs, bullet and numbered lists, tables, **bold**,

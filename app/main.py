@@ -93,13 +93,35 @@ def fill_page(token: str):
 @app.get("/api/config")
 def config():
     """Tells the page how to work: through the Perfox agent (webhook configured) or straight into the pipeline."""
-    return {"agent": chat_bridge.configured(), "max_mb": settings.MAX_UPLOAD_MB}
+    return {"agent": chat_bridge.configured(), "max_mb": settings.MAX_UPLOAD_MB, "max_files": bulk.max_files()}
 
 
 @app.get("/api/tools")
 def tools():
     """What the assistant can do, in plain words, for the page's /tools command (see app/agent/tool_guide.py)."""
     return {"agent": chat_bridge.configured(), "groups": tool_guide.TOOL_GUIDE}
+
+
+@app.post("/api/bulk")
+async def bulk_upload(files: list[UploadFile] = File(...)):
+    """Several resumes from the page at once: queued like an emailed batch (app/agent/bulk.py) and read one at a time. Answers at
+    once with a batch id; the page asks GET /api/bulk/{id} for each file's outcome."""
+    taken = []
+    for upload in files[:bulk.max_files() + 1]:   # one past the limit is enough for it to be listed as left out
+        name = Path(upload.filename or "unnamed").name
+        data = await upload.read(settings.MAX_UPLOAD_BYTES + 1)
+        problem = None
+        if not name.lower().endswith(pipeline.ALLOWED_TYPES):
+            problem = "only PDF, DOCX, TXT or DOC files can be read"
+        elif len(data) > settings.MAX_UPLOAD_BYTES:
+            problem, data = f"the file is larger than {settings.MAX_UPLOAD_LABEL}", None
+        taken.append((name, data, problem))
+    if not taken:
+        raise HTTPException(400, "no files were sent")
+    try:
+        return await bulk.queue_uploads(taken)
+    except audit.STORE_ERRORS as exc:
+        raise HTTPException(503, f"MongoDB is unavailable ({type(exc).__name__}), so a batch can't be queued: send the files one at a time") from None
 
 
 @app.get("/api/bulk/{batch_id}")

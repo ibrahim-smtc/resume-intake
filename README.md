@@ -57,7 +57,7 @@ See [`.env.example`](.env.example) for the complete list. Key variables:
 | `PERFOX_WEBHOOK_URL`, `PERFOX_WEBHOOK_SECRET` | Connects the web chat UI (`/api/chat`) to the Perfox webhook trigger |
 | `PERFOX_WHATSAPP_FROM`, `PERFOX_MESSAGING_KEY` | Optional WhatsApp notification after `/fill/{token}` submission |
 | `PERFOX_AGENT_ID` | Optional. The resume agent's Perfox id: emails the `/fill/{token}` result to whoever emailed the resume |
-| `BULK_MAX_FILES` | Optional. The most files taken from one email with several resumes (default 20). The summary email needs `PERFOX_AGENT_ID` |
+| `BULK_MAX_FILES` | Optional. The most files taken at once, from one email with several resumes or from the page's several-file upload (default 20). The summary email for an emailed batch needs `PERFOX_AGENT_ID` |
 | `APP_PASSWORD` | Optional HTTP Basic Auth password protecting UI and JSON routes |
 
 ## Deploying to a company cloud or container
@@ -109,7 +109,7 @@ Collection names can be changed with `MONGODB_AUDIT_COLLECTION`, `MONGODB_TRACE_
 Everything else is fixed: service `resume-agent-mcp`, provider `perfox`, operations `resume.extract` and `jd.extract`, the tenant and user from `QUESTLIGHT_TOKEN`, and writes every 5 s or 200 events.
 
 **Network:**
-- The ingress or load balancer must allow request bodies up to `MAX_UPLOAD_MB` (default 5 MB; nginx's default limit is 1 MB, which would refuse most resumes) and wait at least **300 s** for a response on `/mcp`. The page routes (`/api/chat`, `/api/process`, the fill-in form's submit) answer at once with an id and the page polls `GET /api/chat/{id}`, `/api/process/{id}` and `/api/form/{token}/job/{id}` every few seconds (`app/tasks.py`, `static/poll.js`), so none of them holds a request open for long: they work behind a proxy such as Cloudflare, which cuts a request after 100 s with a 524. Route those paths too (`/api/*`, `/static/*`, `/fill/*`).
+- The ingress or load balancer must allow request bodies up to `MAX_UPLOAD_MB` (default 5 MB; nginx's default limit is 1 MB, which would refuse most resumes) and wait at least **300 s** for a response on `/mcp`. The page routes (`/api/chat`, `/api/process`, the fill-in form's submit) answer at once with an id and the page polls `GET /api/chat/{id}`, `/api/process/{id}` and `/api/form/{token}/job/{id}` every few seconds (several files attached at once go to `POST /api/bulk`, which also answers at once, and the page polls `GET /api/bulk/{id}`) (`app/tasks.py`, `static/poll.js`), so none of them holds a request open for long: they work behind a proxy such as Cloudflare, which cuts a request after 100 s with a 524. Route those paths too (`/api/*`, `/static/*`, `/fill/*`).
 - Outbound HTTPS is needed to the Perfox API, the Questlight API and matching service, and the file storage Perfox links point to.
 - `GET /parsing/health` answers 200 without a login and suits a liveness probe.
 
