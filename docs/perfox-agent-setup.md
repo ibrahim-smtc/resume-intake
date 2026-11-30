@@ -38,7 +38,7 @@ Perfox must be able to open `https://<host>/mcp`. Two ways:
 | Cache TTL | 0 |
 | Rate limit | 10 per minute is plenty |
 
-After registering, check that **9 tools** were discovered. **Click Rediscover after any change to a tool** (its name, its
+After registering, check that **10 tools** were discovered. **Click Rediscover after any change to a tool** (its name, its
 parameters or its description): Perfox keeps a cached copy.
 
 | Tool | What it does | Writes to Questlight? |
@@ -76,7 +76,7 @@ How they behave:
 The app's page uses the agent's **Webhook trigger** (section 4). Perfox's own Web Chat trigger is optional and works alongside.
 On the canvas, the trigger goes into the **AI Agent** node, with these sub-nodes:
 
-- **Integration**: questlight-resume-intake, all 9 tools enabled.
+- **Integration**: questlight-resume-intake, all 10 tools enabled.
 - **AI Model**: Creativity 0 to 0.2, Max Reply Length 1024.
 - **Personality**: Name "Quest", Tone Friendly, Language English (en-IN), and the system prompt below. Leave the Greeting empty (see the end of this section).
 - **AI Agent** root: Max Steps Per Turn 10; Grounding: Allow General Knowledge OFF, Web Search OFF.
@@ -224,6 +224,28 @@ resume came from, through Perfox's `POST /api/v1/outbound`:
 
 It arrives as a new email, not a reply in the same thread (Perfox sets the subject). It is sent once per file; a refusal only means
 no email, and the page still shows the result. The audit log records `notify_email` as sent, failed or skipped, never the address.
+
+### Several resumes in one email (bulk)
+
+Anyone who emails the inbox can send up to 20 resumes at once. The agent hands them all to `queue_resumes`, which answers at
+once; the app reads them one by one in the background and emails the sender **one summary** when all are done: profiles created,
+ones already in Questlight, files that were not resumes, and a fill-in link for each resume with missing details (works for 30
+minutes, like every form link). The summary goes out like the form result above (new email, Perfox's subject, needs `PERFOX_AGENT_ID`).
+
+1. Click **Rediscover** on the integration and enable `queue_resumes`.
+2. Add this to the `email` variant of the Personality prompt:
+
+```
+When an email has 2 or more attachments, call queue_resumes ONCE with all of them
+(files = [{file_url, file_name}, ...], URLs exactly as received) instead of process_resume.
+- ok true: reply in 2-3 lines that you received N resumes and that a summary email will follow
+  when they are all processed. No scores, no candidate details, no links.
+- reason "no_sender" or "unavailable": call process_resume for each file as usual.
+Never call process_resume for files you already passed to queue_resumes.
+```
+
+`GET /api/bulk/<batch_id>` (behind `APP_PASSWORD`) shows where a batch stands. The batch is kept in MongoDB, so a restart doesn't
+lose it: the worker carries on and the summary still goes out.
 
 ### Long resumes: the agent may be told "still working"
 

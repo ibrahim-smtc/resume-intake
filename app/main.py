@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import settings, pipeline, tasks
-from app.agent import chat_bridge, forms, intakes, mcp_app, tool_guide
+from app.agent import bulk, chat_bridge, forms, intakes, mcp_app, tool_guide
 from app.intake import documents
 from app.observability import audit, llm_usage, tracing
 from app.parsing.router import router as parsing_router
@@ -28,10 +28,12 @@ async def lifespan(_app):
     the MCP session manager. On the way out, the queued audit rows, traces and LLM usage are written."""
     setup = asyncio.create_task(asyncio.to_thread(_prepare_mongodb))
     reader = asyncio.create_task(asyncio.to_thread(documents.start_pdf_reader))
+    bulk.start()  # the worker for resumes that came in bulk by email
     try:
         async with mcp_app.lifespan(_app):
             yield
     finally:
+        await bulk.stop()
         await setup
         await reader
         documents.stop_pdf_readers()
@@ -98,6 +100,18 @@ def config():
 def tools():
     """What the assistant can do, in plain words, for the page's /tools command (see app/agent/tool_guide.py)."""
     return {"agent": chat_bridge.configured(), "groups": tool_guide.TOOL_GUIDE}
+
+
+@app.get("/api/bulk/{batch_id}")
+def bulk_status(batch_id: str):
+    """Where a batch of resumes sent by email stands (app/agent/bulk.py): each file's outcome, and the summary email."""
+    try:
+        found = bulk.status(batch_id)
+    except audit.STORE_ERRORS as exc:
+        raise HTTPException(503, f"MongoDB is unavailable ({type(exc).__name__})") from None
+    if not found:
+        raise HTTPException(404, "no batch with that id (batches are kept for 14 days)")
+    return found
 
 
 def _started(key: str) -> JSONResponse:

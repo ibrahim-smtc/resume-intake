@@ -3,7 +3,7 @@
 ## What we did
 The app used to keep its audit log and step timings in a small SQLite file. Now it keeps them in MongoDB. It also records how many tokens each Perfox call used.
 
-Nothing in the data holds resume text or candidate details. Times are saved in Indian time (+05:30).
+Apart from the two `bulk_` collections below, nothing in the data holds resume text or candidate details. Times are saved in Indian time (+05:30).
 
 ## What gets saved
 
@@ -15,6 +15,8 @@ Nothing in the data holds resume text or candidate details. Times are saved in I
 | `trace_spans` | One row for each step of an upload, with how long it took |
 | `llm_perfox_usage_events` | One row for each Perfox call: tokens, time, status |
 | `llm_perfox_usage_daily` | The same usage added up per day |
+| `bulk_batches` | One row for each email with several resumes: who sent it, where it stands, whether the summary email went out. Deleted after 14 days |
+| `bulk_files` | One row for each file in such an email. The file itself is kept only until it is read; then the row holds the outcome (candidate name, Questlight ID, what is missing). Deleted after 14 days |
 
 **In Questlight's usage database** (optional, `LLM_USAGE_MONGO_URL` / `LLM_USAGE_DB_NAME`). This is for their AI cost dashboards:
 
@@ -54,4 +56,4 @@ Keep the connection string out of git and out of logs.
 - **Questlight's answers.** We still need to know if we write straight to their MongoDB or through their API, and which operation names they want.
 
 ## Run only one copy of the app
-The app keeps its working state in memory, so run one replica with one worker.
+The app keeps its working state in memory, so run one replica with one worker. The one exception is resumes sent in bulk by email: their queue is in MongoDB, so a restart doesn't lose it.
