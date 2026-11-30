@@ -206,13 +206,16 @@ def unreadable_items(message: str) -> list:
     words = set(re.findall(r"[a-z]+", str(message or "").split(":", 1)[-1].split(".")[0].lower()))
     ids = [k for k, found in (("name", "name" in words), ("email", "email" in words),
                               ("phone", any(w.startswith("phone") for w in words))) if found] or ["name", "email"]
-    return [{"id": k, "what": k, "for": "the candidate", "can_supply": True} for k in ids]
+    if "address" in words:
+        ids.append("address")
+    return [{"id": k, "what": "location" if k == "address" else k, "for": "the candidate", "can_supply": True} for k in ids]
 
 
 def unreadable_note(message: str) -> str:
     """The note that goes with a resume the parser stopped on: what it could not find, and that the rest was not read yet.
     (Questlight's own sentence is not passed on: it lists name, email and phone again, which reads as all three missing.)"""
-    what = " and ".join(i["what"] for i in unreadable_items(message))
+    what = ", ".join(i["what"] for i in unreadable_items(message))
+    what = " and ".join(what.rsplit(", ", 1))
     return (f"The resume does not show the candidate's {what}, so Questlight's parser read nothing from it yet. "
             "Nothing else is known to be missing: once these are supplied the resume is read again.")
 

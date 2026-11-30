@@ -5,7 +5,7 @@ from app.intake import questlight
 from app.observability import tracing
 
 TOP_SKILLS = 20  # skills listed back to the agent; the profile in Questlight gets all of them
-UNREADABLE = "name, email or phone (the parser couldn't read them)"
+UNREADABLE = "name, email, phone or location (the parser couldn't read them)"
 
 
 def candidate(parsed):
