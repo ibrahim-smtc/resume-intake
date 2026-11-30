@@ -197,10 +197,22 @@ def log_rows(limit: int = 200):
         raise _store_unavailable(exc) from None
 
 
-@app.get("/api/traces")
-def trace_list(limit: int = 100):
+@app.get("/api/runs")
+def log_runs(limit: int = 20, offset: int = 0):
+    """One page of runs (one per resume), newest first, each with its steps; total is the count of all runs."""
     try:
-        return {"traces": tracing.recent_traces(max(1, min(limit, 500))), "steps": tracing.step_stats()}
+        return {"summary": audit.summary(), "total": audit.run_total(),
+                "runs": audit.runs_page(max(1, min(limit, 200)), max(0, offset))}
+    except audit.STORE_ERRORS as exc:
+        raise _store_unavailable(exc) from None
+
+
+@app.get("/api/traces")
+def trace_list(limit: int = 100, offset: int = 0):
+    """One page of traces, newest first; totals and steps are over all traces."""
+    try:
+        return {"traces": tracing.recent_traces(max(1, min(limit, 500)), max(0, offset)),
+                "totals": tracing.trace_totals(), "steps": tracing.step_stats()}
     except audit.STORE_ERRORS as exc:
         raise _store_unavailable(exc) from None
 

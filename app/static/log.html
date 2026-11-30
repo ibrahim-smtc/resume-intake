@@ -30,6 +30,21 @@
     .bad { background: #fbe4e4; color: #8f2020; }
     .muted { color: #888; }
     #empty { margin-top: 24px; color: #666; font-size: 14px; }
+    .pager { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 12px 0; font-size: 13px; color: #555; }
+    .pager:empty { display: none; }
+    .pager a { font-size: 13px; }
+    .pager .off { color: #bbb; }
+    tr.run { cursor: pointer; }
+    tr.run:hover { background: #fafafa; }
+    .toggle { border: 0; background: none; padding: 0 6px 0 0; font-size: 12px; color: #666; cursor: pointer; width: 18px; }
+    .toggle:hover { background: none; color: #1a1a1a; }
+    tr.steps > td { background: #f7f7f7; padding: 4px 10px 10px 34px; }
+    table.inner { font-size: 12.5px; table-layout: fixed; }  /* fixed, so the columns line up from one resume to the next */
+    table.inner th:nth-child(1) { width: 110px; }
+    table.inner th:nth-child(2) { width: 170px; }
+    table.inner th:nth-child(3) { width: 150px; }
+    table.inner th, table.inner td { border-bottom: 1px solid #e8e8e8; padding: 6px 8px; }
+    .err { color: #8f2020; font-weight: 600; }
   </style>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="/favicon.ico" sizes="any">
@@ -40,19 +55,24 @@
   <main>
     <header>
       <h1>Audit log</h1>
-      <span><button id="refresh" type="button">Refresh</button> &nbsp; <a href="/trace">Traces</a> &nbsp; <a href="/">Back to upload</a></span>
+      <span><button id="expand" type="button">Expand all</button> <button id="refresh" type="button">Refresh</button> &nbsp; <a href="/trace">Traces</a> &nbsp; <a href="/">Back to upload</a></span>
     </header>
     <div class="summary" id="summary"></div>
+    <nav class="pager" id="pager-top"></nav>
     <div class="table-wrap">
       <table id="table" hidden>
-        <thead><tr><th>Time</th><th>File</th><th>Step</th><th>Decision</th><th>Reason</th><th>Questlight ID</th><th>Run</th></tr></thead>
+        <thead><tr><th>Time</th><th>File</th><th>Outcome</th><th>Steps</th><th>Questlight ID</th><th>Run</th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
     </div>
+    <nav class="pager" id="pager-bottom"></nav>
     <div id="empty" hidden>Nothing logged yet. Upload a resume and it will show up here.</div>
   </main>
 
+  <script src="/static/pager.js"></script>
   <script>
+    const PAGE_SIZE = 20;   // resumes per page; each one opens to show its steps
+    const open = new Set();  // run ids opened by the user, kept across Refresh
     const GOOD = ["accepted", "ok", "created"];
     const BAD = ["junk", "error", "failed"];
 
@@ -74,9 +94,65 @@
       return c;
     }
 
+    // The steps of one run, oldest first, as a small table under its main row.
+    function stepsTable(steps) {
+      const t = el("table", undefined, "inner");
+      const head = el("tr");
+      ["Time", "Step", "Decision", "Reason"].forEach(h => head.appendChild(el("th", h)));
+      t.appendChild(head);
+      for (const r of steps) {
+        const dec = el("td"); dec.appendChild(decisionBadge(r.decision));
+        const reason = el("td", r.reason, "reason");
+        if (r.details) reason.title = JSON.stringify(r.details);
+        const tr = el("tr");
+        tr.append(el("td", new Date(r.ts).toLocaleTimeString(), "nowrap"), el("td", r.step, "nowrap"), dec, reason);
+        t.appendChild(tr);
+      }
+      return t;
+    }
+
+    function setOpen(main, detail, runId, on) {
+      detail.hidden = !on;
+      main.querySelector(".toggle").textContent = on ? "▾" : "▸";
+      main.querySelector(".toggle").setAttribute("aria-expanded", on);
+      if (on) open.add(runId); else open.delete(runId);
+    }
+
+    function runRows(run) {
+      const main = el("tr", undefined, "run");
+      const toggle = el("button", "▸", "toggle");
+      toggle.type = "button";
+      toggle.title = "Show this resume's steps";
+      const when = el("td", undefined, "nowrap");
+      when.append(toggle, document.createTextNode(new Date(run.ts).toLocaleString()));
+      const outcome = el("td"); outcome.appendChild(decisionBadge(run.outcome));
+      const count = el("td", run.steps.length + (run.steps.length === 1 ? " step" : " steps"), "nowrap");
+      if (run.errors) count.appendChild(el("span", " · " + run.errors + (run.errors === 1 ? " error" : " errors"), "err"));
+      const runCell = el("td", undefined, "nowrap");
+      const runLink = el("a", run.run_id);
+      runLink.href = "/trace?id=" + encodeURIComponent(run.run_id);
+      runLink.title = "Open this upload's step trace (time and tokens)";
+      runCell.appendChild(runLink);
+      main.append(when, el("td", run.file), outcome, count, el("td", run.record_id || "", "nowrap"), runCell);
+
+      const detail = el("tr", undefined, "steps");
+      const cell = el("td");
+      cell.colSpan = 6;
+      cell.appendChild(stepsTable(run.steps));
+      detail.appendChild(cell);
+      setOpen(main, detail, run.run_id, open.has(run.run_id));
+      main.addEventListener("click", e => {
+        if (!e.target.closest("a")) setOpen(main, detail, run.run_id, detail.hidden);  // the Run link opens the trace instead
+      });
+      return [main, detail];
+    }
+
     async function load() {
-      const resp = await fetch("/api/log?limit=300");
-      const { summary, rows } = await resp.json();
+      const page = Pager.page();
+      const resp = await fetch("/api/runs?limit=" + PAGE_SIZE + "&offset=" + (page - 1) * PAGE_SIZE);
+      const { summary, runs, total: runCount } = await resp.json();
+      if (Pager.clamp(page, PAGE_SIZE, runCount)) return;
+      for (const id of ["pager-top", "pager-bottom"]) Pager.render(document.getElementById(id), page, PAGE_SIZE, runCount);
 
       const sum = document.getElementById("summary");
       sum.replaceChildren();
@@ -93,26 +169,26 @@
 
       const body = document.getElementById("rows");
       body.replaceChildren();
-      document.getElementById("table").hidden = rows.length === 0;
-      document.getElementById("empty").hidden = rows.length !== 0;
-      for (const r of rows) {
-        const tr = document.createElement("tr");
-        const when = el("td", new Date(r.ts).toLocaleString(), "nowrap");
-        const file = el("td", r.file);
-        file.title = r.file_hash ? "sha256 " + r.file_hash : "";
-        const dec = el("td"); dec.appendChild(decisionBadge(r.decision));
-        const reason = el("td", r.reason, "reason");
-        if (r.details) reason.title = JSON.stringify(r.details);
-        const runCell = el("td", undefined, "nowrap");
-        const runLink = el("a", r.run_id);
-        runLink.href = "/trace?id=" + encodeURIComponent(r.run_id);
-        runLink.title = "Open this upload's step trace (time and tokens)";
-        runCell.appendChild(runLink);
-        tr.append(when, file, el("td", r.step, "nowrap"), dec, reason, el("td", r.record_id || "", "nowrap"), runCell);
-        body.appendChild(tr);
-      }
+      document.getElementById("table").hidden = runs.length === 0;
+      document.getElementById("empty").hidden = runs.length !== 0;
+      for (const run of runs) body.append(...runRows(run));
+      updateExpandLabel();
     }
 
+    function updateExpandLabel() {
+      const details = [...document.querySelectorAll("tr.steps")];
+      document.getElementById("expand").textContent = details.length && details.every(d => !d.hidden) ? "Collapse all" : "Expand all";
+    }
+
+    document.getElementById("rows").addEventListener("click", updateExpandLabel);
+    document.getElementById("expand").addEventListener("click", () => {
+      const openAll = document.getElementById("expand").textContent === "Expand all";
+      document.querySelectorAll("tr.run").forEach(main => {
+        const detail = main.nextElementSibling;
+        if (detail.hidden === openAll) main.click();
+      });
+      updateExpandLabel();
+    });
     document.getElementById("refresh").addEventListener("click", load);
     load();
   </script>

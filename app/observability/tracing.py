@@ -260,10 +260,11 @@ def get_trace(trace_id: str):
             "llm_calls": sum(1 for r in rows if r["kind"] == "llm"), "spans": rows}
 
 
-def recent_traces(limit: int = 100) -> list:
+def recent_traces(limit: int = 100, offset: int = 0) -> list:
+    """Traces newest first; offset skips that many, for paging."""
     database = audit.read_db()
     spans = database[settings.TRACE_COLLECTION]
-    roots = list(spans.find({"parent_id": None}).sort("_id", -1).limit(limit))
+    roots = list(spans.find({"parent_id": None}).sort("_id", -1).skip(offset).limit(limit))
     ids = [r["trace_id"] for r in roots]
     totals = {g["_id"]: g for g in spans.aggregate([
         {"$match": {"trace_id": {"$in": ids}}},
@@ -276,6 +277,14 @@ def recent_traces(limit: int = 100) -> list:
     return [{"trace_id": r["trace_id"], "start_ts": r["start_ts"], "total_ms": r["duration_ms"],
              "input_tokens": totals[r["trace_id"]]["input_tokens"], "output_tokens": totals[r["trace_id"]]["output_tokens"],
              "errors": totals[r["trace_id"]]["errors"], "file": files.get(r["trace_id"][:12])} for r in roots]
+
+
+def trace_totals() -> dict:
+    """Over all traces, not just one page: how many there are and their average total time."""
+    found = list(audit.read_db()[settings.TRACE_COLLECTION].aggregate([
+        {"$match": {"parent_id": None}},
+        {"$group": {"_id": None, "count": {"$sum": 1}, "avg_ms": {"$avg": "$duration_ms"}}}]))
+    return {"count": found[0]["count"], "avg_ms": found[0]["avg_ms"]} if found else {"count": 0, "avg_ms": None}
 
 
 def step_stats() -> list:

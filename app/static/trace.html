@@ -27,6 +27,10 @@
     .err { color: #8f2020; font-weight: 600; }
     .muted { color: #888; }
     #msg { margin-top: 24px; color: #666; font-size: 14px; }
+    .pager { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 12px 0; font-size: 13px; color: #555; }
+    .pager:empty { display: none; }
+    .pager a { font-size: 13px; }
+    .pager .off { color: #bbb; }
   </style>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="/favicon.ico" sizes="any">
@@ -44,7 +48,9 @@
   </main>
 
   <script src="/static/trace-view.js"></script>
+  <script src="/static/pager.js"></script>
   <script>
+    const PAGE_SIZE = 25;   // uploads per page
     const content = document.getElementById("content");
     const msg = document.getElementById("msg");
     const ms = TraceView.ms;
@@ -98,14 +104,18 @@
     }
 
     async function showAll() {
-      const { traces, steps, langsmith } = await (await fetch("/api/traces")).json();
-      if (!traces.length) { say("No traces yet. Upload a resume and its steps will show up here."); return; }
+      const page = Pager.page();
+      const resp = await fetch("/api/traces?limit=" + PAGE_SIZE + "&offset=" + (page - 1) * PAGE_SIZE);
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      const { traces, totals, steps, langsmith } = await resp.json();
+      if (!totals.count) { say("No traces yet. Upload a resume and its steps will show up here."); return; }
+      if (Pager.clamp(page, PAGE_SIZE, totals.count)) return;
 
-      const inTok = traces.reduce((a, t) => a + (t.input_tokens || 0), 0);
-      const outTok = traces.reduce((a, t) => a + (t.output_tokens || 0), 0);
-      const avg = traces.reduce((a, t) => a + (t.total_ms || 0), 0) / traces.length;
+      // Over all traces, not just this page: tokens are summed from the per-step totals, which cover every span.
+      const inTok = steps.reduce((a, s) => a + (s.input_tokens || 0), 0);
+      const outTok = steps.reduce((a, s) => a + (s.output_tokens || 0), 0);
       const chips = el("div", undefined, "chips");
-      chips.append(chip("uploads traced", traces.length), chip("tokens", tok(inTok, outTok)), chip("average upload time", ms(avg)),
+      chips.append(chip("uploads traced", totals.count), chip("tokens", tok(inTok, outTok)), chip("average upload time", ms(totals.avg_ms)),
         chip("LangSmith export", langsmith ? "on" : "off"));
       content.appendChild(chips);
 
@@ -121,6 +131,9 @@
           return [new Date(t.start_ts).toLocaleString(), link, num(ms(t.total_ms)), num(tok(t.input_tokens, t.output_tokens)),
             num(t.errors || "", t.errors ? "err" : "")];
         })));
+      const pager = el("nav", undefined, "pager");
+      Pager.render(pager, page, PAGE_SIZE, totals.count);
+      content.appendChild(pager);
     }
 
     const id = new URLSearchParams(location.search).get("id");
