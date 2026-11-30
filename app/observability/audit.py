@@ -232,6 +232,43 @@ def recent(limit: int = 200) -> list:
     return [_row(d) for d in read_db()[settings.AUDIT_COLLECTION].find().sort("_id", -1).limit(limit)]
 
 
+ERROR_DECISIONS = ("error", "failed")
+
+
+def _outcome(steps: list) -> str:
+    """The one decision that sums up a run: the profile result if it got that far, else the screening result, else
+    whatever happened last (an intake error, or a JD run's last step)."""
+    for step in ("load_questlight", "junk_check"):
+        found = [s["decision"] for s in steps if s["step"] == step]
+        if found:
+            return found[-1]
+    return steps[-1]["decision"]
+
+
+def runs_page(limit: int = 20, offset: int = 0) -> list:
+    """One entry per run (a resume, or a JD), newest first by when it came in, each with all its steps oldest first, for
+    the log page: one row per resume that opens to show its steps. offset skips that many runs, for paging."""
+    coll = read_db()[settings.AUDIT_COLLECTION]
+    ids = [g["_id"] for g in coll.aggregate([
+        {"$group": {"_id": "$run_id", "first": {"$min": "$_id"}}},
+        {"$sort": {"first": -1}}, {"$skip": offset}, {"$limit": limit}])]
+    steps = {}
+    for d in coll.find({"run_id": {"$in": ids}}).sort("_id", 1):
+        steps.setdefault(d["run_id"], []).append(_row(d))
+    out = []
+    for run_id in ids:
+        rows = steps[run_id]
+        out.append({"run_id": run_id, "ts": rows[0]["ts"], "file": rows[0]["file"], "channel": rows[0]["channel"],
+                    "record_id": next((r["record_id"] for r in reversed(rows) if r["record_id"]), None),
+                    "outcome": _outcome(rows), "errors": sum(r["decision"] in ERROR_DECISIONS for r in rows), "steps": rows})
+    return out
+
+
+def run_total() -> int:
+    counted = list(read_db()[settings.AUDIT_COLLECTION].aggregate([{"$group": {"_id": "$run_id"}}, {"$count": "n"}]))
+    return counted[0]["n"] if counted else 0
+
+
 def summary(since: str | None = None) -> dict:
     """Counts per step and decision, e.g. {"junk_check": {"junk": 3, "accepted": 10, "needs_review": 1}}.
     since: an ISO 8601 IST timestamp (with +05:30); only rows at or after it are counted."""
