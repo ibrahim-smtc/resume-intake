@@ -24,8 +24,8 @@ PERFOX_WHATSAPP_FROM = os.getenv("PERFOX_WHATSAPP_FROM", "").strip()
 PERFOX_AGENT_ID = os.getenv("PERFOX_AGENT_ID", "").strip()
 
 # Questlight's matching service (its own semantic matching), started for each job created from a JD.
-# UAT by default; dev backup: https://dev-api.quest-light.com/matching
-MATCHING_BASE_URL = os.getenv("MATCHING_BASE_URL", "https://uat-api.quest-light.com/matching")
+# Dev for now (temporary); UAT: https://uat-api.quest-light.com/matching
+MATCHING_BASE_URL = os.getenv("MATCHING_BASE_URL", "https://dev-api.quest-light.com/matching")
 # How many of the best candidates a job created from a JD is screened with.
 JD_SCREEN_TOP = int(os.getenv("JD_SCREEN_TOP") or 3)
 
