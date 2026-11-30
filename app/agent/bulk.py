@@ -31,7 +31,7 @@ _worker: asyncio.Task | None = None
 _downloads: set = set()  # the download tasks running now, so they aren't garbage collected half way
 
 
-def _max_files() -> int:
+def max_files() -> int:
     return int(os.getenv("BULK_MAX_FILES") or 20)
 
 
@@ -74,15 +74,15 @@ async def queue(files: list[dict], sender: str) -> dict:
     if earlier:
         return {"ok": True, "batch_id": earlier["_id"], "queued": earlier["files"], "already_queued": True,
                 "message": "these files were already queued; the summary email will follow"}
-    over = files[_max_files():]
-    files = files[:_max_files()]
+    over = files[max_files():]
+    files = files[:max_files()]
     batch_id = secrets.token_urlsafe(12)
     now = _now()
     rows = [{"_id": f"{batch_id}-{n}", "batch_id": batch_id, "seq": n, "name": str(f.get("file_name") or "").strip() or f"file {n + 1}",
              "status": "downloading", "tries": 0, "created": now} for n, f in enumerate(files)]
     rows += [{"_id": f"{batch_id}-{len(files) + n}", "batch_id": batch_id, "seq": len(files) + n,
               "name": str(f.get("file_name") or "").strip() or f"file {len(files) + n + 1}", "status": "done", "tries": 0,
-              "created": now, "result": {"outcome": "skipped", "reason": f"more than {_max_files()} files in one email"}}
+              "created": now, "result": {"outcome": "skipped", "reason": f"more than {max_files()} files in one email"}}
              for n, f in enumerate(over)]
     batch = {"_id": batch_id, "key": key, "sender": sender, "status": "open", "files": len(rows), "created": now}
 
@@ -96,8 +96,37 @@ async def queue(files: list[dict], sender: str) -> dict:
     out = {"ok": True, "batch_id": batch_id, "queued": len(files),
            "message": f"{len(files)} file(s) queued; a summary email goes to the sender when all are done"}
     if over:
-        out["skipped"] = f"{len(over)} file(s) over the limit of {_max_files()} were not taken"
+        out["skipped"] = f"{len(over)} file(s) over the limit of {max_files()} were not taken"
     return out
+
+
+async def queue_uploads(files: list[tuple[str, bytes | None, str]]) -> dict:
+    """The web page's batch: files already in hand, as (name, bytes or None, problem). A file with a problem, a repeat, or one over
+    the limit is listed with its reason. There is no sender, so no summary email: the page asks GET /api/bulk/{id} and shows
+    each outcome itself (and the fill-in form of a resume with missing details)."""
+    batch_id = secrets.token_urlsafe(12)
+    now, seen, rows = _now(), set(), []
+    for n, (name, data, problem) in enumerate(files):
+        row = {"_id": f"{batch_id}-{n}", "batch_id": batch_id, "seq": n, "name": name or f"file {n + 1}", "status": "done",
+               "tries": 0, "created": now}
+        if n >= max_files():
+            row["result"] = {"outcome": "skipped", "reason": f"more than {max_files()} files at once"}
+        elif problem or not data:
+            row["result"] = {"outcome": "error", "error": problem or "the file is empty"}
+        elif hashlib.sha256(data).hexdigest() in seen:
+            row["result"] = {"outcome": "skipped", "reason": "the same file is attached twice"}
+        else:
+            seen.add(hashlib.sha256(data).hexdigest())
+            row.update(status="queued", data=Binary(data))
+        rows.append(row)
+    batch = {"_id": batch_id, "key": batch_id, "sender": "", "source": "web", "status": "open", "files": len(rows), "created": now}
+
+    def save():
+        _batches().insert_one(batch)
+        _files().insert_many(rows)
+    await asyncio.to_thread(save)
+    _wake.set()
+    return {"ok": True, "batch_id": batch_id, "queued": sum(r["status"] == "queued" for r in rows), "files": len(rows)}
 
 
 async def _download_all(batch_id: str, files: list[dict]) -> None:
@@ -276,7 +305,10 @@ async def _send_summaries() -> None:
                                           {"$set": {"status": "sending"}})
         if not claimed:
             continue
-        result = await send_summary(batch["sender"], summary_text(rows))
+        if batch.get("sender"):
+            result = await send_summary(batch["sender"], summary_text(rows))
+        else:  # uploaded on the web page: the page shows the outcomes itself
+            result = {"status": "skipped", "message": "uploaded on the web page: nothing to email"}
         await asyncio.to_thread(_batches().update_one, {"_id": batch["_id"]},
                                 {"$set": {"status": "done", "summary": result, "finished": _now()}})
         audit.Run(f"bulk batch {batch['_id']}", b"", "bulk email").log("bulk_summary", result["status"], result["message"],
@@ -302,6 +334,7 @@ def status(batch_id: str) -> dict | None:
     if not batch:
         return None
     rows = list(_files().find({"batch_id": batch_id}, {"data": 0, "batch_id": 0}).sort("seq", ASCENDING))
-    for row in rows:
-        (row.get("result") or {}).pop("form_url", None)  # the link is the form's only key: not shown here
+    if batch.get("source") != "web":  # an emailed batch: the link is the form's only key, and it went to the sender
+        for row in rows:
+            (row.get("result") or {}).pop("form_url", None)
     return {**batch, "file_rows": rows}

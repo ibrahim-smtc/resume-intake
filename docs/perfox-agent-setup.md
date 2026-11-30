@@ -244,7 +244,7 @@ When an email has 2 or more attachments, call queue_resumes ONCE with all of the
 Never call process_resume for files you already passed to queue_resumes.
 ```
 
-`GET /api/bulk/<batch_id>` (behind `APP_PASSWORD`) shows where a batch stands. The batch is kept in MongoDB, so a restart doesn't
+The web chat page takes several files too (the `+` button or drag and drop): it sends them to `POST /api/bulk` itself, without the agent, and shows each result on the page (no summary email, since a web upload has no sender address). `GET /api/bulk/<batch_id>` (behind `APP_PASSWORD`) shows where a batch stands. The batch is kept in MongoDB, so a restart doesn't
 lose it: the worker carries on and the summary still goes out.
 
 ### Long resumes: the agent may be told "still working"
