@@ -93,17 +93,23 @@ async def process_resume(file_url: str, file_name: str = "") -> dict:
 @mcp.tool()
 async def queue_resumes(files: list[dict[str, str]]) -> dict:
     """Take in SEVERAL resumes from ONE email at once (email only). Use this instead of process_resume when an email has 2 or
-    more attachments. files is a list of {"file_url": ..., "file_name": ...}, one per attachment, URLs exactly as received.
+    more resume files (.pdf, .docx). files is a list of {"file_url": ..., "file_name": ...}, one per resume, URLs exactly as received.
+    Only the resumes attached to THIS email: never files from an earlier email in the thread (list_attachments shows those too).
 
     It answers at once: the files are read one by one in the background and the sender gets ONE summary email when all are
     done (profiles created, already in Questlight, and a fill-in link for each resume with missing details). Reply briefly that
     you got N resumes and a summary email will follow. Do NOT call process_resume for these files as well.
 
-    If the result says reason "no_sender", there is no sender address to send the summary to: call process_resume for each file instead."""
+    If the result says ok false (reason "no_sender" or "unavailable"), no summary email can be sent: call process_resume for
+    each file instead."""
     sender = end_user_email.get()
     if not sender:  # the summary goes to the address the email came from; on any other channel there is none
         return {"ok": False, "reason": "no_sender",
                 "next": "there is no email sender to send a summary to: call process_resume once for each file instead"}
+    if not bulk.can_email():  # queued files would be read, but nobody would ever hear how they ended
+        print("[bulk] WARNING: a batch was refused: summary emails need PERFOX_AGENT_ID, a Perfox key and PERFOX_BASE_URL", flush=True)
+        return {"ok": False, "reason": "unavailable",
+                "next": "summary emails are not set up on this server: call process_resume once for each file instead"}
     try:
         return await bulk.queue(files, sender)
     except audit.STORE_ERRORS as exc:
