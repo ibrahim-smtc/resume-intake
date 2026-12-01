@@ -208,7 +208,7 @@ def unreadable_items(message: str) -> list:
                               ("phone", any(w.startswith("phone") for w in words))) if found] or ["name", "email"]
     if "address" in words:
         ids.append("address")
-    return [{"id": k, "what": "location" if k == "address" else k, "for": "the candidate", "can_supply": True} for k in ids]
+    return [{"id": k, "what": k, "for": "the candidate", "can_supply": True} for k in ids]
 
 
 def unreadable_note(message: str) -> str:
