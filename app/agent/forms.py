@@ -9,7 +9,7 @@ from app.intake import corrections, questlight
 
 # What each detail is called on the form, which kind of input it gets, and how long it may be.
 BASIC = {"name": ("Candidate's full name", "text", 100), "email": ("Candidate's email", "email", 254),
-         "phone": ("Candidate's phone number", "tel", 30), "address": ("Location (city)", "text", 200),
+         "phone": ("Candidate's phone number", "tel", 30), "address": ("Address", "text", 200),
          "skills": ("Skills, comma-separated", "skills", 1000)}
 ENTRY = {"job_title": "Job title", "job_company": "Company name", "degree": "Degree", "institution": "Institution",
          "job_start": "Start month and year", "job_end": "End month and year"}
