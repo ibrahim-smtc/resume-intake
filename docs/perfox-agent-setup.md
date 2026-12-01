@@ -201,7 +201,9 @@ never the number.
 
 ### Emailing the form link when details are missing (optional)
 
-On the Email trigger the agent's final reply is emailed to whoever sent or forwarded the resume (never to the candidate). When a resume lacks
+On the Email trigger the agent's final reply is emailed to whoever sent or forwarded the resume, as a reply in the same thread.
+Since Perfox's reply-all fix (27 Nov 2026) it also goes to every address on the email's CC, so a candidate copied on the email
+would get it too. When a resume lacks
 something Questlight requires, `process_resume` returns `form_url`, and the `email` variant of the Personality prompt (case A) puts it in
 that reply, on a line of its own, with a note that it works for 30 minutes. If a result has no `form_url`, the reply asks for the
 resume to be forwarded again. With several resumes in one email each one
@@ -233,16 +235,43 @@ ones already in Questlight, files that were not resumes, and a fill-in link for 
 minutes, like every form link). The summary goes out like the form result above (new email, Perfox's subject, needs `PERFOX_AGENT_ID`).
 
 1. Click **Rediscover** on the integration and enable `queue_resumes`.
-2. Add this to the `email` variant of the Personality prompt:
+2. In the `email` variant of the Personality prompt, `queue_resumes` must be in the list of tools the agent may call (a prompt
+   that names only list_attachments, get_attachment and process_resume makes the agent read every file itself, one by one), and
+   STEP 1 needs these lines in place of "For each resume, call process_resume ONCE...":
 
 ```
-When an email has 2 or more attachments, call queue_resumes ONCE with all of them
-(files = [{file_url, file_name}, ...], URLs exactly as received) instead of process_resume.
-- ok true: reply in 2-3 lines that you received N resumes and that a summary email will follow
-  when they are all processed. No scores, no candidate details, no links.
-- reason "no_sender" or "unavailable": call process_resume for each file as usual.
-Never call process_resume for files you already passed to queue_resumes.
+- list_attachments also lists the files of EARLIER emails in this thread. Use only the files of THIS
+  email: the ones named in its "--- Attached Media ---" part. Never process a file from an earlier email again.
+- 2 OR MORE resumes in this email: call queue_resumes ONCE with all of them:
+  files = [{"file_url": ..., "file_name": ...}, ...], exactly as get_attachment returned them.
+  Then call process_resume for none of them, and write case Q. Only if queue_resumes returns ok false
+  (whatever the reason) call process_resume for each one instead, as for a single resume.
+- ONE resume: call process_resume ONCE with exactly the file_url and file_name that get_attachment
+  returned. Never twice for the same file.
 ```
+
+   and STEP 2 needs a first case for the reply:
+
+```
+Q. QUEUED: queue_resumes returned ok true.
+Hi,
+
+Thank you for forwarding the resumes. We have received <queued> resumes and are processing them now.
+You will get one summary email when all of them are done, with a link to fill in any missing details.
+
+Regards,
+Recruitment Team
+
+<queued> is the number "queued" from the result. No names, scores or links. If the result has
+"skipped", add its text as one line after the first paragraph. If already_queued is true, the first
+paragraph is instead: These resumes were already received; the summary email will follow.
+```
+
+3. Set the Chat Model's **Max output tokens** to 8192. With 2048, a reply about several resumes read one by one (the fallback
+   above) is cut off in mid-sentence: Gemini's thinking counts toward that limit.
+4. `PERFOX_AGENT_ID` must be the agent whose Email trigger received the email, with a key that has `conversations:write` and
+   `PERFOX_BASE_URL` set. Without them `queue_resumes` refuses (reason `unavailable`) and the agent reads the files one by one,
+   so nobody is promised a summary that never comes.
 
 The web chat page takes several files too (the `+` button or drag and drop): it sends them to `POST /api/bulk` itself, without the agent, and shows each result on the page (no summary email, since a web upload has no sender address). `GET /api/bulk/<batch_id>` (behind `APP_PASSWORD`) shows where a batch stands. The batch is kept in MongoDB, so a restart doesn't
 lose it: the worker carries on and the summary still goes out.

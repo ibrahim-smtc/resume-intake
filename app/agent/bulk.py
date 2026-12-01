@@ -12,6 +12,8 @@ import hashlib
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
+from pathlib import PurePosixPath
+from urllib.parse import urlparse
 
 from bson import Binary
 from pymongo import ASCENDING, ReturnDocument
@@ -25,6 +27,8 @@ KEEP_DAYS = 14        # batch rows (never the files: they go as soon as they are
 REPEAT_S = 30 * 60    # the same files from the same sender again within this time: the batch already queued is answered
 FILE_TIMEOUT_S = 300  # one file never holds up the queue for longer than this
 IDLE_S = 60           # the worker looks for work at least this often, even when nothing woke it
+# Pictures in an email are signature logos (image001.png), never resumes: they are left out of the batch and the summary.
+IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".svg")
 
 _wake = asyncio.Event()
 _worker: asyncio.Task | None = None
@@ -59,6 +63,12 @@ def _now() -> datetime:
 
 # ---------- queueing (called by the queue_resumes tool) ----------
 
+def _is_image(f: dict) -> bool:
+    """By the file name, or by the link's path when there is no name."""
+    name = str(f.get("file_name") or "").strip() or PurePosixPath(urlparse(str(f.get("file_url") or "")).path).name
+    return name.lower().endswith(IMAGES)
+
+
 def _repeat_key(sender: str, files: list[dict]) -> str:
     links = sorted(intakes.file_key(f.get("file_url")) for f in files)
     return hashlib.sha256("\n".join([sender.lower(), *links]).encode()).hexdigest()
@@ -66,7 +76,7 @@ def _repeat_key(sender: str, files: list[dict]) -> str:
 
 async def queue(files: list[dict], sender: str) -> dict:
     """Takes the batch in and answers at once; the files are downloaded in the background right away."""
-    files = [f for f in files if isinstance(f, dict) and str(f.get("file_url") or "").strip()]
+    files = [f for f in files if isinstance(f, dict) and str(f.get("file_url") or "").strip() and not _is_image(f)]
     if not files:
         return {"ok": False, "error": "no files: pass files=[{file_url, file_name}, ...]"}
     key = _repeat_key(sender, files)
@@ -237,13 +247,22 @@ def outcome(out: dict) -> dict:
     if out.get("kind") or out.get("decision") in ("junk", "needs_review"):
         return {"outcome": out.get("decision") or out.get("kind"), "reason": out.get("reason")}
     profile = out.get("profile") or {}
-    row = {"outcome": profile.get("status") or "failed", "candidate": (out.get("candidate") or {}).get("name"),
-           "candidate_id": profile.get("candidate_id") or (profile.get("existing") or {}).get("code"),
-           "missing": out.get("missing_required") or [], "form_url": out.get("form_url"), "message": profile.get("message")}
+    existing = profile.get("existing") or {}  # a duplicate: often not even read, so its name is the one Questlight has
+    row = {"outcome": profile.get("status") or "failed", "candidate": (out.get("candidate") or {}).get("name") or existing.get("name"),
+           "candidate_id": profile.get("candidate_id") or existing.get("code"),
+           "missing": missing_words(out), "form_url": out.get("form_url"), "message": profile.get("message")}
     if out.get("top_roles"):
         top = out["top_roles"][0]
         row["top_role"] = f"{top.get('title')} ({round(top.get('score') or 0)}/100)"
     return row
+
+
+def missing_words(out: dict) -> list[str]:
+    """What a resume lacks, in plain words, from missing_items ("email", "a job title for the job at Acme"): missing_required
+    is only "see note" when the parser stopped on the contact details, which is when the form is needed most."""
+    words = [i["what"] if i.get("for") in (None, "", "the candidate") else f"{i['what']} for {i['for']}"
+             for i in out.get("missing_items") or [] if isinstance(i, dict) and i.get("what")]
+    return words or [m for m in out.get("missing_required") or [] if m != "see note"]
 
 
 # ---------- the summary ----------
@@ -315,8 +334,13 @@ async def _send_summaries() -> None:
                                                                        files=len(rows))  # never the address
 
 
+def can_email() -> bool:
+    """Whether a summary email can be sent at all: Perfox's POST /outbound needs the agent, a key and the base URL."""
+    return bool(notify._key() and settings.PERFOX_AGENT_ID and settings.PERFOX_BASE_URL)
+
+
 async def send_summary(address: str, text: str) -> dict:
-    if not (notify._key() and settings.PERFOX_AGENT_ID and settings.PERFOX_BASE_URL):
+    if not can_email():
         return {"status": "skipped", "message": "PERFOX_AGENT_ID, a Perfox key or PERFOX_BASE_URL is not set"}
     failed, got = await notify._send("/outbound", {"agent_id": settings.PERFOX_AGENT_ID, "channel": "email", "to": address,
                                                    "opening_message": text}, "summary email")
