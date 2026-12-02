@@ -244,6 +244,7 @@ two or three numbered emails. A summary that Perfox could not take is tried agai
 ```
 - list_attachments also lists the files of EARLIER emails in this thread. Use only the files of THIS
   email: the ones named in its "--- Attached Media ---" part. Never process a file from an earlier email again.
+- With several resumes, call get_attachment for all of them in the same step (side by side), not one after another.
 - 2 OR MORE resumes in this email: call queue_resumes ONCE with all of them:
   files = [{"file_url": ..., "file_name": ...}, ...], exactly as get_attachment returned them.
   Then call process_resume for none of them, and write case Q. Only if queue_resumes returns ok false
@@ -270,7 +271,10 @@ paragraph is instead: These resumes were already received; the summary email wil
 ```
 
 3. Set the Chat Model's **Max output tokens** to 8192. With 2048, a reply about several resumes read one by one (the fallback
-   above) is cut off in mid-sentence: Gemini's thinking counts toward that limit.
+   above) is cut off in mid-sentence: Gemini's thinking counts toward that limit. Set the AI Agent node's **Max iterations** to 25:
+   with the default 10, an email with 7 resumes ran out of steps after two of them (the agent had fetched all 7 files, processed 2 and
+   stopped, and the other 5 were never read). The agent also has to fetch every attachment (get_attachment) before it can pass the
+   links on, so STEP 1 should say to call get_attachment for all of them in the same step.
 4. `PERFOX_AGENT_ID` must be the agent whose Email trigger received the email, with a key that has `conversations:write` and
    `PERFOX_BASE_URL` set. Without them `queue_resumes` refuses (reason `unavailable`) and the agent reads the files one by one,
    so nobody is promised a summary that never comes.
