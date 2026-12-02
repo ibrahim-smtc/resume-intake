@@ -1,4 +1,4 @@
-"""In-memory short-term intake store (30-minute TTL, max 20 entries per process)."""
+"""In-memory short-term intake store (30-minute TTL, max 100 entries per process)."""
 import asyncio
 import hashlib
 import secrets
@@ -11,7 +11,9 @@ from app.agent import chat_bridge
 from app.observability import audit
 
 TTL_S = 30 * 60
-MAX_FILES = 20
+# Every resume the app takes in is kept here for its fill-in form, so the oldest one is dropped (and its form link dies) when this
+# is full. One full bulk batch is 20 files, so a limit of 20 meant a second batch, or a few chats, killed the first batch's links.
+MAX_FILES = 100
 
 _intakes: "OrderedDict[str, Intake]" = OrderedDict()
 _by_upload: dict = {}  # upload token (from the intake-file link) -> intake id

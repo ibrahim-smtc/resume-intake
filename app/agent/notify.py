@@ -95,15 +95,17 @@ def _refusal(resp: httpx.Response) -> str:
     return f"HTTP {resp.status_code}" + (f" ({code})" if code else "")
 
 
-async def _send(path: str, body: dict, what: str) -> tuple[dict | None, dict]:
-    """POSTs to Perfox. Returns (a failed result, or None when Perfox accepted it, and what Perfox answered)."""
+async def _send(path: str, body: dict, what: str, timeout: float = TIMEOUT_S) -> tuple[dict | None, dict]:
+    """POSTs to Perfox. Returns (a failed result, or None when Perfox accepted it, and what Perfox answered).
+    A failed result carries "http" (Perfox's status code) when Perfox answered at all, and none when it could not be reached or
+    did not answer in time: that is how a caller tells a hiccup worth trying again from a refusal that will repeat."""
     try:
-        async with net.client(TIMEOUT_S) as client:
+        async with net.client(timeout) as client:
             resp = await client.post(f"{settings.PERFOX_BASE_URL}{path}", headers={"Authorization": f"Bearer {_key()}"}, json=body)
     except httpx.HTTPError as exc:
         return {"status": "failed", "message": f"the {what} could not be sent ({type(exc).__name__})"}, {}
     if resp.status_code not in (200, 201, 202):
-        return {"status": "failed", "message": f"Perfox refused the {what}: {_refusal(resp)}"}, {}
+        return {"status": "failed", "message": f"Perfox refused the {what}: {_refusal(resp)}", "http": resp.status_code}, {}
     try:
         got = resp.json()
     except ValueError:

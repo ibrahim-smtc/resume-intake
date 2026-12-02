@@ -94,7 +94,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 | `trace_spans` | one document per step of a run (timing, status, tokens) | `(trace_id, seq)`, `parent_id` |
 | `llm_perfox_usage_events` | one document per Perfox parse call (tokens, duration, status) | `(trace_id, span_id)` unique, `ts` |
 | `llm_perfox_usage_daily` | the usage rolled up per day, provider and model | `(day, provider, model)` unique |
-| `bulk_batches` | one document per bulk email: the sender's address, status, the summary email's outcome. Removed after 14 days | `status`, `created` (TTL 14 days) |
+| `bulk_batches` | one document per bulk email: the sender's address, status, the summary email's outcome (`summary`: sent or failed, how many emails, how many fill-in forms were needed and how many links went out, tries). While the summary is being sent it also holds the email text (`outbox`). Removed after 14 days | `status`, `created` (TTL 14 days) |
 | `bulk_files` | one document per file of a bulk email: its name and, **only until it is read**, the file itself; then its outcome (candidate name and Questlight ID, what is missing). Removed after 14 days | `(status, created, seq)`, `batch_id`, `created` (TTL 14 days) |
 
 Collection names can be changed with `MONGODB_AUDIT_COLLECTION`, `MONGODB_TRACE_COLLECTION`, `MONGODB_USAGE_EVENTS_COLLECTION`, `MONGODB_USAGE_DAILY_COLLECTION`, `MONGODB_BULK_BATCH_COLLECTION` and `MONGODB_BULK_FILE_COLLECTION`.
