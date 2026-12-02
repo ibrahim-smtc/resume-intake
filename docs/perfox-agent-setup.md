@@ -232,7 +232,9 @@ no email, and the page still shows the result. The audit log records `notify_ema
 Anyone who emails the inbox can send up to 20 resumes at once. The agent hands them all to `queue_resumes`, which answers at
 once; the app reads them one by one in the background and emails the sender **one summary** when all are done: profiles created,
 ones already in Questlight, files that were not resumes, and a fill-in link for each resume with missing details (works for 30
-minutes, like every form link). The summary goes out like the form result above (new email, Perfox's subject, needs `PERFOX_AGENT_ID`).
+minutes, like every form link). Every resume that needs a form always gets its link: when a long list would not fit in one email
+(Perfox allows 2,000 characters), the lines are shortened first, and only a big batch (about a dozen resumes needing forms) arrives as
+two or three numbered emails. A summary that Perfox could not take is tried again (up to 5 times, over about 20 minutes). The summary goes out like the form result above (new email, Perfox's subject, needs `PERFOX_AGENT_ID`).
 
 1. Click **Rediscover** on the integration and enable `queue_resumes`.
 2. In the `email` variant of the Personality prompt, `queue_resumes` must be in the list of tools the agent may call (a prompt
