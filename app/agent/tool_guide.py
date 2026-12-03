@@ -19,10 +19,11 @@ TOOL_GUIDE: list[GuideGroup] = [
                  "candidate's profile in Questlight, show the best matching open roles and add the candidate to the top 3 "
                  "at the Screening stage.",
          "try": "Drop the file and press Enter"},
-        {"title": "Several resumes in one email", "tools": ["queue_resumes"], "writes": True,
-         "does": "Email up to 20 resumes at once. I reply straight away, read them one by "
-                 "one, and send you one summary email: profiles created, ones already in Questlight, and a fill-in link "
-                 "for each resume with missing details (the links work for 30 minutes).",
+        {"title": "Several resumes in one email", "tools": ["queue_resumes", "batch_result"], "writes": True,
+         "does": "Email up to 20 resumes at once. I read them one by one and answer in the same email thread with one "
+                 "summary: profiles created, ones already in Questlight, and a fill-in link "
+                 "for each resume with missing details (the links work for 30 minutes). A very big batch gets a quick reply "
+                 "first and the summary in a separate email.",
          "try": "Email the intake inbox with the resumes attached  /  On this page, attach several files at once with +"},
         {"title": "Fill in missing details", "tools": ["provide_missing_details", "create_profile"], "writes": True,
          "does": "If a resume lacks something Questlight requires (a job title, say), I tell you what is missing and ask. "
