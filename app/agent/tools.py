@@ -91,16 +91,20 @@ async def process_resume(file_url: str, file_name: str = "") -> dict:
 
 
 @mcp.tool()
-async def queue_resumes(files: list[dict[str, str]]) -> dict:
+async def queue_resumes(files: list[dict[str, str]], wait: bool = False) -> dict:
     """Take in SEVERAL resumes from ONE email at once (email only). Use this instead of process_resume when an email has 2 or
     more resume files (.pdf, .docx). files is a list of {"file_url": ..., "file_name": ...}, one per resume, URLs exactly as received.
     Only the resumes attached to THIS email: never files from an earlier email in the thread (list_attachments shows those too).
 
-    It answers at once: the files are read one by one in the background and the sender gets ONE summary email when all are
-    done (profiles created, already in Questlight, and a fill-in link for each resume with missing details). Reply briefly that
-    you got N resumes and a summary email will follow. Do NOT call process_resume for these files as well.
+    The files are read one by one in the background. Pass wait=true: the call then waits up to about 22 seconds for all of them,
+    and the result says what to do next, by its status:
+    - "done": every file is read. reply_text is the summary (profiles created, already in Questlight, and a fill-in link for each
+      resume with missing details). Your whole reply is exactly reply_text, word for word. No summary email is sent.
+    - "working": nothing has failed, the files are still being read. Call batch_result with the batch_id right away.
+    - "queued": stop waiting. Reply briefly that you got N resumes and a summary email will follow.
+    Do NOT call process_resume for these files as well.
 
-    If the result says ok false (reason "no_sender" or "unavailable"), no summary email can be sent: call process_resume for
+    If the result says ok false (reason "no_sender" or "unavailable"), no summary can be sent: call process_resume for
     each file instead."""
     sender = end_user_email.get()
     if not sender:  # the summary goes to the address the email came from; on any other channel there is none
@@ -111,11 +115,28 @@ async def queue_resumes(files: list[dict[str, str]]) -> dict:
         return {"ok": False, "reason": "unavailable",
                 "next": "summary emails are not set up on this server: call process_resume once for each file instead"}
     try:
-        return await bulk.queue(files, sender)
+        return await bulk.queue(files, sender, bool(wait))
     except audit.STORE_ERRORS as exc:
         print(f"[bulk] WARNING: couldn't queue a batch ({audit.short(exc)})", flush=True)
         return {"ok": False, "reason": "unavailable",
                 "next": "the batch store is down: call process_resume once for each file instead"}
+
+
+@mcp.tool()
+async def batch_result(batch_id: str) -> dict:
+    """Wait for a batch of resumes that queue_resumes said is still "working" (email only). Pass the batch_id it gave. It waits up to
+    about 22 seconds and answers like queue_resumes, by its status:
+    - "done": every file is read. Your whole reply is exactly reply_text, word for word. No summary email is sent.
+    - "working": the files are still being read. Call batch_result again right away with the same batch_id.
+    - "queued": stop waiting. Reply briefly that you got the resumes and a summary email will follow.
+    Never call it for a batch of another email."""
+    sender = end_user_email.get()
+    try:
+        return await bulk.batch_result(batch_id, sender)
+    except audit.STORE_ERRORS as exc:
+        print(f"[bulk] WARNING: couldn't read a batch ({audit.short(exc)})", flush=True)
+        return {"ok": True, "status": "queued", "batch_id": batch_id, "message": "the batch store is not answering",
+                "next": "stop waiting: reply briefly that you got the resumes and that a summary email will follow"}
 
 
 async def _resume_job(file_url: str, file_name: str, token) -> dict:

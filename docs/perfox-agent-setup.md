@@ -229,34 +229,52 @@ no email, and the page still shows the result. The audit log records `notify_ema
 
 ### Several resumes in one email (bulk)
 
-Anyone who emails the inbox can send up to 20 resumes at once. The agent hands them all to `queue_resumes`, which answers at
-once; the app reads them one by one in the background and emails the sender **one summary** when all are done: profiles created,
-ones already in Questlight, files that were not resumes, and a fill-in link for each resume with missing details (works for 30
-minutes, like every form link). Every resume that needs a form always gets its link: when a long list would not fit in one email
-(Perfox allows 2,000 characters), the lines are shortened first, and only a big batch (about a dozen resumes needing forms) arrives as
-two or three numbered emails. A summary that Perfox could not take is tried again (up to 5 times, over about 20 minutes). The summary goes out like the form result above (new email, Perfox's subject, needs `PERFOX_AGENT_ID`).
+Anyone who emails the inbox can send up to 20 resumes at once. The agent hands them all to `queue_resumes`; the app reads them one by
+one in the background, and the **summary** is: profiles created, ones already in Questlight, files that were not resumes, and a
+fill-in link for each resume with missing details (works for 30 minutes, like every form link).
 
-1. Click **Rediscover** on the integration and enable `queue_resumes`.
-2. In the `email` variant of the Personality prompt, `queue_resumes` must be in the list of tools the agent may call (a prompt
-   that names only list_attachments, get_attachment and process_resume makes the agent read every file itself, one by one), and
-   STEP 1 needs these lines in place of "For each resume, call process_resume ONCE...":
+**The summary is the agent's own reply, so it stays in the sender's thread.** `queue_resumes` (called with `wait: true`) waits up to about 22 seconds for the
+batch (5 resumes take 10 to 25 seconds). When the batch finishes in time it returns `reply_text`, and the agent's final reply is exactly
+that text. Perfox sends a final reply as a normal reply, with the thread's own subject, so it sits under the sender's email. If the batch
+is not ready, the tool says `working` and the agent calls `batch_result` (another 22 seconds each, 4 waits in all, about 90 seconds).
+Only when a batch is still not finished after that does the agent reply "received N resumes" and the summary follows as a separate
+email (`POST /outbound`, which Perfox gives its own subject "Re: Your inquiry", so Outlook shows it as a new conversation; it needs
+`PERFOX_AGENT_ID`). So no summary is ever lost because a batch is slow. An agent that does not pass `wait` (an older prompt) gets the old behaviour: answered at once with "received" and the
+summary is emailed, so nothing is swallowed while the prompt is being updated. Set `BULK_REPLY_WAIT_S=0` on Render to turn the waiting off for everyone.
+
+Every resume that needs a form always gets its link: in the reply the lines are never cut; in an emailed summary a long list is
+shortened first (Perfox allows 2,000 characters), and only a big batch (about a dozen resumes needing forms) arrives as two or three
+numbered emails. An emailed summary that Perfox could not take is tried again (up to 5 times, over about 20 minutes). The "form
+submitted" emails (above) still go out by `POST /outbound`, so they still arrive with Perfox's subject.
+
+1. Click **Rediscover** on the integration and enable `queue_resumes` and `batch_result`.
+2. In the `email` variant of the Personality prompt, `queue_resumes` and `batch_result` must be in the list of tools the agent may
+   call (a prompt that names only list_attachments, get_attachment and process_resume makes the agent read every file itself, one by
+   one), and STEP 1 needs these lines in place of "For each resume, call process_resume ONCE...":
 
 ```
 - list_attachments also lists the files of EARLIER emails in this thread. Use only the files of THIS
   email: the ones named in its "--- Attached Media ---" part. Never process a file from an earlier email again.
 - With several resumes, call get_attachment for all of them in the same step (side by side), not one after another.
-- 2 OR MORE resumes in this email: call queue_resumes ONCE with all of them:
-  files = [{"file_url": ..., "file_name": ...}, ...], exactly as get_attachment returned them.
-  Then call process_resume for none of them, and write case Q. Only if queue_resumes returns ok false
-  (whatever the reason) call process_resume for each one instead, as for a single resume.
+- 2 OR MORE resumes in this email: call queue_resumes ONCE with all of them and with wait set to true:
+  files = [{"file_url": ..., "file_name": ...}, ...], wait = true, the files exactly as get_attachment returned them.
+  Then call process_resume for none of them. If its status is "working", call batch_result with its batch_id right away,
+  and again while the status is "working" (the tool tells you when to stop). Write case Q2 when the status is "done" and
+  case Q when it is "queued". Only if queue_resumes returns ok false (whatever the reason) call process_resume for each
+  one instead, as for a single resume.
 - ONE resume: call process_resume ONCE with exactly the file_url and file_name that get_attachment
   returned. Never twice for the same file.
 ```
 
-   and STEP 2 needs a first case for the reply:
+   and STEP 2 needs two first cases for the reply (Q2 before Q):
 
 ```
-Q. QUEUED: queue_resumes returned ok true.
+Q2. DONE: queue_resumes or batch_result returned ok true with status "done".
+Your whole reply is exactly the text in reply_text, word for word: it starts with "Hi," and ends with "Recruitment Team".
+Add nothing before or after it, change no link, no name and no line, and call no other tool. (It has the fill-in links
+as plain addresses: that is meant; this case is the one exception to "never put a link in the email" besides case A.)
+
+Q. QUEUED: queue_resumes or batch_result returned ok true with status "queued".
 Hi,
 
 Thank you for forwarding the resumes. We have received <queued> resumes and are processing them now.

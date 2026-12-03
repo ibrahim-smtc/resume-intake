@@ -1,7 +1,10 @@
 """Bulk resumes by email: a recruiter sends several resumes in one email, the agent hands them all to queue_resumes, and this
 module takes it from there. The files are downloaded at once (Perfox's links expire), kept in MongoDB, read one at a time by a
 worker in the background (the shared parser struggles with overlapping requests), and when the last one is done the recruiter
-gets one summary email. A resume with missing details gets a link to the fill-in form in that email (it works for 30 minutes,
+gets one summary. The agent waits for the batch (queue_resumes, then batch_result) and, when it finishes in time, the summary comes
+back as text for the agent's own reply: Perfox sends that as a normal reply in the sender's thread. Only when the batch is too slow
+for the agent to wait is the summary emailed (POST /outbound, which Perfox gives its own subject, so Outlook shows it as a separate
+conversation). A resume with missing details gets a link to the fill-in form in the summary (it works for 30 minutes,
 like every form link), and no link is ever left out: a line is made shorter, or a big batch goes out as numbered emails, because
 Perfox takes at most 2,000 characters per email. A summary that Perfox could not take is tried again (SEND_TRIES), and what is
 written and delivered is kept on the batch, so a restart never loses it or sends an email twice.
@@ -13,6 +16,7 @@ import asyncio
 import hashlib
 import os
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
 from urllib.parse import urlparse
@@ -33,6 +37,13 @@ SEND_TRIES = 5        # a summary email that could not be sent is tried this man
 RETRY_AFTER_S = (60, 120, 300, 600)  # ...waiting this long (seconds) after the 1st, 2nd, 3rd and 4th failure
 SEND_TIMEOUT_S = 20   # how long Perfox gets to take the email (the usual 8 s can fail an email that was in fact sent)
 STUCK_S = 10 * 60     # a batch that has been "sending" for longer than this was dropped half way by an error: it is picked up again
+# The summary goes in the agent's OWN reply when the batch finishes while the agent waits (see await_reply): Perfox sends that as a
+# normal reply in the sender's thread, with the thread's subject. An email sent with POST /outbound gets the subject "Re: Your
+# inquiry" from Perfox, so Outlook files it as a new conversation. One wait stays well under Perfox's 30 s limit on a tool call.
+REPLY_WAIT_S = 22     # how long queue_resumes / batch_result wait for the batch (BULK_REPLY_WAIT_S; 0 = never wait, email the summary)
+HOLD_EXTRA_S = 15     # the worker leaves a batch alone this much longer than one wait, so the agent can still pick it up
+MAX_WAITS = 4         # queue_resumes plus three batch_result calls; after that the summary is emailed as before
+POLL_S = 0.5          # how often a wait looks at the files
 # The longest a file name, a candidate's name and a list of missing details may be in the summary, so one line can never be
 # longer than an email and every line fits in one.
 NAME_MAX, CANDIDATE_MAX, MISSING_MAX, NOTE_MAX = 60, 40, 120, 200
@@ -42,10 +53,20 @@ IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".h
 _wake = asyncio.Event()
 _worker: asyncio.Task | None = None
 _downloads: set = set()  # the download tasks running now, so they aren't garbage collected half way
+_recheck = float(IDLE_S)  # seconds until the worker must look again: when a batch the agent is waiting for would be let go
 
 
 def max_files() -> int:
     return int(os.getenv("BULK_MAX_FILES") or 20)
+
+
+def reply_wait() -> float:
+    """Seconds one queue_resumes / batch_result call waits for the batch. 0 (BULK_REPLY_WAIT_S=0) turns waiting off: the call answers
+    at once and the summary is emailed, the way it worked before."""
+    try:
+        return max(0.0, float(os.getenv("BULK_REPLY_WAIT_S") or REPLY_WAIT_S))
+    except ValueError:
+        return float(REPLY_WAIT_S)
 
 
 def _batches():
@@ -83,16 +104,18 @@ def _repeat_key(sender: str, files: list[dict]) -> str:
     return hashlib.sha256("\n".join([sender.lower(), *links]).encode()).hexdigest()
 
 
-async def queue(files: list[dict], sender: str) -> dict:
-    """Takes the batch in and answers at once; the files are downloaded in the background right away."""
+async def queue(files: list[dict], sender: str, wait: bool = False) -> dict:
+    """Takes the batch in; the files are downloaded in the background right away. With wait (the agent's prompt asks for it) it then
+    waits (await_reply) for the batch to finish: when it does, the answer carries the summary for the agent's own reply, else it says
+    the summary will be emailed. Without wait (an agent whose prompt does not know about replies) it answers at once and the summary
+    is emailed, the way it always was: such an agent would say "a summary email will follow", so none may be swallowed."""
     files = [f for f in files if isinstance(f, dict) and str(f.get("file_url") or "").strip() and not _is_image(f)]
     if not files:
         return {"ok": False, "error": "no files: pass files=[{file_url, file_name}, ...]"}
     key = _repeat_key(sender, files)
     earlier = await asyncio.to_thread(_batches().find_one, {"key": key, "created": {"$gt": _now() - timedelta(seconds=REPEAT_S)}})
     if earlier:
-        return {"ok": True, "batch_id": earlier["_id"], "queued": earlier["files"], "already_queued": True,
-                "message": "these files were already queued; the summary email will follow"}
+        return {**_answer(earlier["_id"], earlier["files"], await await_reply(earlier["_id"], wait)), "already_queued": True}
     over = files[max_files():]
     files = files[:max_files()]
     batch_id = secrets.token_urlsafe(12)
@@ -104,6 +127,8 @@ async def queue(files: list[dict], sender: str) -> dict:
               "created": now, "result": {"outcome": "skipped", "reason": f"more than {max_files()} files in one email"}}
              for n, f in enumerate(over)]
     batch = {"_id": batch_id, "key": key, "sender": sender, "status": "open", "files": len(rows), "created": now}
+    if wait and reply_wait() > 0:  # the worker leaves it alone while the agent waits for it (see _due)
+        batch["reply_until"] = now + timedelta(seconds=reply_wait() + HOLD_EXTRA_S)
 
     def save():
         _batches().insert_one(batch)
@@ -112,11 +137,101 @@ async def queue(files: list[dict], sender: str) -> dict:
     task = asyncio.ensure_future(_download_all(batch_id, files))
     _downloads.add(task)
     task.add_done_callback(_downloads.discard)
-    out = {"ok": True, "batch_id": batch_id, "queued": len(files),
-           "message": f"{len(files)} file(s) queued; a summary email goes to the sender when all are done"}
+    out = _answer(batch_id, len(files), await await_reply(batch_id, wait))
     if over:
         out["skipped"] = f"{len(over)} file(s) over the limit of {max_files()} were not taken"
     return out
+
+
+# ---------- the agent's own reply (what keeps the summary in the sender's thread) ----------
+
+def _answer(batch_id: str, queued: int, res: dict) -> dict:
+    """What queue_resumes / batch_result tell the agent, from await_reply's result."""
+    out: dict = {"ok": True, "batch_id": batch_id, "queued": queued}
+    state = res["status"]
+    if state == "done":
+        out.update(status="done", reply_text=res["text"],
+                   message="every file has been read; the summary is in reply_text",
+                   next="the batch is finished: your whole reply is exactly reply_text, word for word, with nothing before or after "
+                        "it. Call no other tool. No summary email is sent for this batch.")
+    elif state == "working":
+        out.update(status="working", message="the files are still being read",
+                   next="call batch_result with this batch_id again right away (nothing has failed)")
+    elif state == "unknown":
+        return {"ok": False, "error": "no batch with that id (batches are kept 14 days)"}
+    else:
+        out.update(status="queued", message=f"{queued} file(s) queued; a summary email goes to the sender when all are done",
+                   next=f"stop waiting: reply briefly that you got {queued} resumes and that a summary email will follow")
+    return out
+
+
+async def await_reply(batch_id: str, wait: bool = True) -> dict:
+    """Waits up to reply_wait() seconds for every file of an emailed batch to be read. If they are all done in time, the batch is
+    taken for the agent's reply (done, no summary email) and the result is {"status": "done", "text": the summary}. Otherwise
+    "working" (call again), or "queued" (the summary will be emailed: the batch is let go for the worker at once, or it was never
+    held, or it had already been sent). Each call renews the hold that keeps the worker off the batch; MAX_WAITS calls in all."""
+    secs = reply_wait() if wait else 0.0
+    batch = await asyncio.to_thread(_batches().find_one, {"_id": batch_id}, {"outbox": 0})
+    if not batch:
+        return {"status": "unknown"}
+    if batch["status"] == "done":  # the same email again: the reply it got before is built again, anything else was emailed
+        if (batch.get("summary") or {}).get("status") == "in_reply":
+            rows = await asyncio.to_thread(lambda: list(_files().find({"batch_id": batch_id}, {"data": 0}).sort("seq", ASCENDING)))
+            return {"status": "done", "text": reply_text(rows)}
+        return {"status": "queued"}
+    if secs <= 0 or batch["status"] != "open" or not batch.get("sender"):
+        return {"status": "queued"}
+    waits = int(batch.get("waits") or 0) + 1
+    await asyncio.to_thread(_batches().update_one, {"_id": batch_id, "status": "open"},
+                            {"$set": {"reply_until": _now() + timedelta(seconds=secs + HOLD_EXTRA_S), "waits": waits}})
+    deadline = time.monotonic() + secs
+    while True:
+        left = await asyncio.to_thread(_files().count_documents, {"batch_id": batch_id, "status": {"$ne": "done"}})
+        if not left:
+            return await _claim_reply(batch_id)
+        if time.monotonic() >= deadline:
+            break
+        await asyncio.sleep(min(POLL_S, max(0.0, deadline - time.monotonic())))
+    if waits >= MAX_WAITS:  # the agent has waited long enough: the summary is emailed as soon as the files are done
+        await asyncio.to_thread(_batches().update_one, {"_id": batch_id, "status": "open"}, {"$set": {"reply_until": _now()}})
+        _wake.set()
+        return {"status": "queued"}
+    return {"status": "working"}
+
+
+async def _claim_reply(batch_id: str) -> dict:
+    """The files are all done: the summary is written for the agent's reply, and the batch is marked done so that no email is
+    sent for it. Only if the batch is still open: when the worker got there first (it emails the summary) this says "queued"."""
+    rows = await asyncio.to_thread(lambda: list(_files().find({"batch_id": batch_id}, {"data": 0}).sort("seq", ASCENDING)))
+    text = reply_text(rows)
+    forms = sum(1 for r in rows if (r.get("result") or {}).get("form_url"))
+    links = sum(1 for r in rows if (u := (r.get("result") or {}).get("form_url")) and u in text)
+    if links < forms:
+        print(f"[bulk] WARNING: {forms - links} fill-in link(s) had already expired when the reply was written", flush=True)
+    summary = {"status": "in_reply", "message": "the summary was handed to the agent for its reply in the sender's thread",
+               "parts": 1, "forms": forms, "links": links, "tries": 0}
+    claimed = await asyncio.to_thread(_batches().update_one, {"_id": batch_id, "status": "open"},
+                                      {"$set": {"status": "done", "summary": summary, "finished": _now()}})
+    if not claimed.modified_count:
+        return {"status": "queued"}
+    _log_summary(batch_id, summary, len(rows))
+    return {"status": "done", "text": text}
+
+
+def reply_text(rows: list[dict]) -> str:
+    """The whole summary as ONE email, in the same wording as the emailed one (_line at its fullest). There is no 2,000-character
+    limit here: that is only Perfox's limit on POST /outbound. A form that has expired is not given as a link."""
+    rows = [_live(r) for r in rows]
+    urls = [u for u in ((r.get("result") or {}).get("form_url") for r in rows) if u]
+    return _email(_head(len(rows)), [_line(n, row, 0) for n, row in enumerate(rows, 1)], urls)
+
+
+async def batch_result(batch_id: str, sender: str) -> dict:
+    """The batch_result tool: the same wait as queue_resumes, for a batch that was still being read. Only for the sender's own batch."""
+    batch = await asyncio.to_thread(_batches().find_one, {"_id": str(batch_id or "").strip()}, {"sender": 1, "files": 1})
+    if not batch or not batch.get("sender") or not sender or batch["sender"].lower() != sender.lower():
+        return {"ok": False, "error": "no batch with that id for this sender (batches are kept 14 days)"}
+    return _answer(batch["_id"], batch["files"], await await_reply(batch["_id"]))
 
 
 async def queue_uploads(files: list[tuple[str, bytes | None, str]]) -> dict:
@@ -227,7 +342,7 @@ async def _run() -> None:
             print(f"[bulk] WARNING: the worker hit {audit.short(exc)}", flush=True)
         _wake.clear()
         try:
-            await asyncio.wait_for(_wake.wait(), IDLE_S)
+            await asyncio.wait_for(_wake.wait(), _recheck)
         except TimeoutError:
             pass
 
@@ -397,12 +512,21 @@ def _due() -> dict:
     """The batches to send a summary for now: the open ones (not waiting for a retry), and any that has been 'sending' for so long
     that the sender must have been dropped half way."""
     now = _now()
-    return {"$or": [{"status": "open", "$or": [{"retry_at": {"$exists": False}}, {"retry_at": {"$lte": now}}]},
-                    {"status": "sending", "claimed_at": {"$lt": now - timedelta(seconds=STUCK_S)}}]}
+    return {"$or": [{"status": "open", "$and": [{"$or": [{"retry_at": {"$exists": False}}, {"retry_at": {"$lte": now}}]},
+                                                 {"$or": [{"reply_until": {"$exists": False}}, {"reply_until": {"$lte": now}}]}]},
+                    {"status": "sending", "claimed_at": {"$lt": now - timedelta(seconds=STUCK_S)}}]}  # reply_until: the agent is waiting
 
 
 async def _send_summaries() -> None:
-    """Every open batch whose files are all done gets its summary, once (and again later when Perfox could not take it)."""
+    """Every open batch whose files are all done gets its summary, once (and again later when Perfox could not take it). A batch the
+    agent is still waiting for (reply_until) is left alone: it goes into the agent's reply, or is emailed once the hold has ended."""
+    global _recheck
+    held = await asyncio.to_thread(_batches().find_one, {"status": "open", "reply_until": {"$gt": _now()}}, {"reply_until": 1},
+                                   sort=[("reply_until", ASCENDING)])
+    _recheck = float(IDLE_S)
+    if held:  # look again just after the hold ends, not a whole IDLE_S later
+        until = held["reply_until"].replace(tzinfo=timezone.utc) if held["reply_until"].tzinfo is None else held["reply_until"]
+        _recheck = min(_recheck, max(0.5, (until - _now()).total_seconds() + 0.5))
     for batch in await asyncio.to_thread(lambda: list(_batches().find(_due(), {"outbox": 0}))):
         rows = await asyncio.to_thread(lambda b=batch: list(_files().find({"batch_id": b["_id"]}, {"data": 0}).sort("seq", ASCENDING)))
         if any(r["status"] != "done" for r in rows):
@@ -419,9 +543,14 @@ async def _send_summaries() -> None:
             summary = {"status": "skipped", "message": "uploaded on the web page: nothing to email"}
         await asyncio.to_thread(_batches().update_one, {"_id": batch["_id"]},
                                 {"$set": {"status": "done", "summary": summary, "finished": _now()}, "$unset": {"outbox": ""}})
-        counts = {k: summary[k] for k in ("parts", "forms", "links", "tries") if k in summary}
-        audit.Run(f"bulk batch {batch['_id']}", b"", "bulk email").log("bulk_summary", summary["status"], summary["message"],
-                                                                       files=len(rows), **counts)  # never the address
+        _log_summary(batch["_id"], summary, len(rows))
+
+
+def _log_summary(batch_id: str, summary: dict, files: int) -> None:
+    """The audit entry of a batch's summary: only counts and the outcome, never the address or the text."""
+    counts = {k: summary[k] for k in ("parts", "forms", "links", "tries") if k in summary}
+    audit.Run(f"bulk batch {batch_id}", b"", "bulk email").log("bulk_summary", summary["status"], summary["message"],
+                                                              files=files, **counts)
 
 
 async def _deliver(batch: dict, rows: list[dict]) -> dict | None:

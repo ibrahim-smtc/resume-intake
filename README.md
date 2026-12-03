@@ -58,6 +58,7 @@ See [`.env.example`](.env.example) for the complete list. Key variables:
 | `PERFOX_WHATSAPP_FROM`, `PERFOX_MESSAGING_KEY` | Optional WhatsApp notification after `/fill/{token}` submission |
 | `PERFOX_AGENT_ID` | Optional. The resume agent's Perfox id: emails the `/fill/{token}` result to whoever emailed the resume |
 | `BULK_MAX_FILES` | Optional. The most files taken at once, from one email with several resumes or from the page's several-file upload (default 20). The summary email for an emailed batch needs `PERFOX_AGENT_ID` |
+| `BULK_REPLY_WAIT_S` | Optional. How long `queue_resumes` / `batch_result` wait for a batch (default 22 seconds, under Perfox's 30 s limit on a tool call). When the agent asks to wait (`wait: true` in `queue_resumes`), a batch that finishes in time is answered in the agent's own reply, which stays in the sender's email thread. `0` turns waiting off: the agent says "received" and the summary is emailed (as a new conversation, with Perfox's subject) |
 | `APP_PASSWORD` | Optional HTTP Basic Auth password protecting UI and JSON routes |
 
 ## Deploying to a company cloud or container
@@ -94,7 +95,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 | `trace_spans` | one document per step of a run (timing, status, tokens) | `(trace_id, seq)`, `parent_id` |
 | `llm_perfox_usage_events` | one document per Perfox parse call (tokens, duration, status) | `(trace_id, span_id)` unique, `ts` |
 | `llm_perfox_usage_daily` | the usage rolled up per day, provider and model | `(day, provider, model)` unique |
-| `bulk_batches` | one document per bulk email: the sender's address, status, the summary email's outcome (`summary`: sent or failed, how many emails, how many fill-in forms were needed and how many links went out, tries). While the summary is being sent it also holds the email text (`outbox`). Removed after 14 days | `status`, `created` (TTL 14 days) |
+| `bulk_batches` | one document per bulk email: the sender's address, status, the summary's outcome (`summary`: `in_reply` when it went into the agent's own reply, else sent or failed, how many emails, how many fill-in forms were needed and how many links went out, tries). While the agent waits it holds `reply_until` and `waits`; while an emailed summary is being sent it holds the email text (`outbox`). Removed after 14 days | `status`, `created` (TTL 14 days) |
 | `bulk_files` | one document per file of a bulk email: its name and, **only until it is read**, the file itself; then its outcome (candidate name and Questlight ID, what is missing). Removed after 14 days | `(status, created, seq)`, `batch_id`, `created` (TTL 14 days) |
 
 Collection names can be changed with `MONGODB_AUDIT_COLLECTION`, `MONGODB_TRACE_COLLECTION`, `MONGODB_USAGE_EVENTS_COLLECTION`, `MONGODB_USAGE_DAILY_COLLECTION`, `MONGODB_BULK_BATCH_COLLECTION` and `MONGODB_BULK_FILE_COLLECTION`.
