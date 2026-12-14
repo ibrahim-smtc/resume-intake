@@ -47,8 +47,8 @@ async def process_resume(file_url: str, file_name: str = "") -> dict:
 
     Pass the URL of the uploaded file exactly as received (the attachment URL), and its file name if known.
     This runs the whole intake in a fixed order: junk check, resume parsing, creating the candidate profile in
-    Questlight, ranking Questlight's open jobs for the new candidate, then (for a strong match) putting the candidate on
-    the best 3 jobs at the Screening stage in Questlight. Call it once per file. If you call it
+    Questlight, ranking Questlight's jobs for the new candidate (whatever their status: Active, On Hold, Closed...), then (for a
+    strong match) putting the candidate on the best 3 jobs at the Screening stage in Questlight. Call it once per file. If you call it
     again for the same attachment, it does NOT run again: it returns where that file stands now (so it is safe, and a
     way to get the file_id back). Only use the step tools (create_profile,
     match_roles) when the recruiter asks for one specific step.
@@ -78,7 +78,11 @@ async def process_resume(file_url: str, file_name: str = "") -> dict:
     - profile.adjusted: things Questlight's rules made us fill in or shorten on the profile (e.g. "a job title was empty"
       means that job was saved with the title "Not specified"). If not empty, TELL the recruiter, in plain words.
     - info_complete and missing_required: the fields the resume lacks; missing_recommended: nice to have (phone).
-    - top_roles: best matching open jobs with score 0-100 (under 40 means no strong match), matched and missing skills.
+    - top_roles: the best matching jobs with score 0-100 (under 40 means no strong match), matched and missing skills. Jobs
+      are matched whatever their status, so each has a status ("Active", "On Hold (not active)", "Closed (not active)"...)
+      and active true or false: always say a job's status, and say plainly when one is not active.
+    - inactive_notice: when it is not empty, some of the top_roles are not active. It is a ready sentence: where an email
+      is written, put it after the list of roles exactly as given.
     - screening: whether the candidate was added to those jobs at the Screening stage in Questlight (status "screened",
       "partial", "failed" or "skipped", with a message). Tell the recruiter which jobs; if it failed, say so plainly.
     """
@@ -340,7 +344,8 @@ async def create_profile(file_id: str, fill_missing: bool = False) -> dict:
 
 @mcp.tool()
 async def match_roles(file_id: str) -> dict:
-    """Rank Questlight's open jobs for a candidate (best 3, score 0-100, under 40 = no strong match).
+    """Rank Questlight's jobs for a candidate (best 3, score 0-100, under 40 = no strong match). Every job counts, whatever its
+    status (Active, On Hold, Closed...): each top role says its status, and inactive_notice is set when some are not active.
     For a candidate whose profile was just created, a strong match also puts them on those 3 jobs at the Screening stage
     in Questlight (see `screening` in the result); calling this again retries only the jobs that failed.
 
@@ -365,6 +370,7 @@ async def match_roles(file_id: str) -> dict:
             await pipeline.screen_top_roles(intake.run, intake.profile, intake.roles)  # retries only the jobs that failed
     return {"ok": True, "file_id": intake.id, "roles_status": intake.roles["status"],
             "roles_message": intake.roles["message"], "top_roles": formatting.top_roles(intake.roles),
+            "inactive_notice": formatting.inactive_notice(intake.roles),
             "screening": formatting.screening(intake.roles), "trace_id": trace.id}
 
 

@@ -145,6 +145,11 @@
       const said = { screened: "added to Screening", already: "already on this job", failed: "screening failed", skipped: "not screened" };
       roles.forEach(r => {
         const item = el("li", r.title + " (" + r.job_id + ")");
+        if (r.status) {  // green for an active job, amber for one on hold, red for one closed or otherwise not open
+          const tag = el("span", r.status, "ff-jstat " + (r.active ? "on" : /^On Hold/.test(r.status) ? "hold" : "off"));
+          if (r.status_detail) tag.title = r.status_detail;
+          item.append(" ", tag);
+        }
         item.append(el("span", " · score " + r.score + "/100" + (said[r.screening] ? " · " + said[r.screening] : ""), "ff-hint"));
         list.append(item);
       });

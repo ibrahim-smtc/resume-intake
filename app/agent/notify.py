@@ -3,6 +3,7 @@ on email with POST /outbound (sent as written, from the address on the agent's E
 import httpx
 
 from app import net, settings
+from app.intake import matching
 
 TIMEOUT_S = 8
 EMAIL_MAX = 2000  # Perfox's limit for an outbound opening message
@@ -30,10 +31,11 @@ def message_for(intake) -> str:
     if profile.get("status") != "created":
         return head
     if matches:
-        lines = [f"- {m['title']} ({round(m['score'])}/100)" for m in matches[:3]]
+        lines = [f"- {m['title']} ({round(m['score'])}/100)" + (f" - {matching.status_words(m)}" if m.get("status") else "")
+                 for m in matches[:3]]
         return head + "\nAdded to Screening for:\n" + "\n".join(lines)
     if roles.get("status") == "no_strong_match":
-        return head + "\nNo open role is a strong match yet."
+        return head + "\nNo role is a strong match yet."
     return head
 
 
@@ -64,14 +66,19 @@ def email_for(intake) -> str:
             parts.append("\n".join(candidate))
         roles = intake.roles or {}
         lines = []
-        for n, m in enumerate((roles.get("matches") or [])[:3], 1):
+        shown = (roles.get("matches") or [])[:3]
+        for n, m in enumerate(shown, 1):
             said = SCREENING_WORDS.get((m.get("screening") or {}).get("status") or "")
-            lines.append(f"{n}. {m.get('title') or 'A role'} ({m.get('jobId') or '?'}) - score {_score(m.get('score'))}/100"
-                         + (f" - {said}" if said else ""))
+            status = matching.status_words(m)
+            lines.append(f"{n}. {m.get('title') or 'A role'} ({m.get('jobId') or '?'})" + (f" - Status: {status}" if status else "")
+                         + f" - score {_score(m.get('score'))}/100" + (f" - {said}" if said else ""))
         if lines:
             parts.append("Top matching roles\n" + "\n".join(lines))
+            notice = matching.inactive_notice(shown)
+            if notice:  # some of these jobs are on hold or closed
+                parts.append(notice)
         elif roles.get("status") == "no_strong_match":
-            parts.append("No open role is a strong match (none scored 40 or more).")
+            parts.append("No role is a strong match (none scored 40 or more).")
     text = "Hi,\n\n" + "\n\n".join(parts) + "\n\nRegards,\nRecruitment Team"
     return text[:EMAIL_MAX]
 

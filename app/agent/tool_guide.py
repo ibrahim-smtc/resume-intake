@@ -16,8 +16,8 @@ TOOL_GUIDE: list[GuideGroup] = [
     {"group": "Taking in resumes", "items": [
         {"title": "Take in a resume", "tools": ["process_resume"], "writes": True,
          "does": "Drop or send a PDF or DOCX resume. I screen out files that aren't resumes, read it, create the "
-                 "candidate's profile in Questlight, show the best matching open roles and add the candidate to the top 3 "
-                 "at the Screening stage.",
+                 "candidate's profile in Questlight, show the best matching roles with their status (Active, On Hold, Closed...) and add the "
+                 "candidate to the top 3 at the Screening stage.",
          "try": "Drop the file and press Enter"},
         {"title": "Several resumes in one email", "tools": ["queue_resumes", "batch_result"], "writes": True,
          "does": "Email up to 20 resumes at once. I read them one by one and answer in the same email thread with one "
@@ -54,7 +54,7 @@ TOOL_GUIDE: list[GuideGroup] = [
     ]},
     {"group": "One step at a time (advanced)", "items": [
         {"title": "Match a candidate to open roles", "tools": ["match_roles"], "writes": True,
-         "does": "Ranks the best 3 open roles for a candidate who already has a profile in Questlight. For a candidate "
+         "does": "Ranks the best 3 roles (any status: Active, On Hold, Closed...) for a candidate who already has a profile in Questlight. For a candidate "
                  "whose profile I just created, it also adds them to those 3 roles at the Screening stage.",
          "try": "Match this candidate to open roles"},
     ]},

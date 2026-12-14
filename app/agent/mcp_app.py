@@ -14,7 +14,7 @@ from starlette.responses import JSONResponse
 mcp = FastMCP(
     "questlight-resume-intake",
     instructions="Resume intake for Questlight recruiters: screen a resume, create the candidate profile in "
-                 "Questlight and match it to open roles; plus intake counts and recent uploads.",
+                 "Questlight and match it to jobs; plus intake counts and recent uploads.",
     stateless_http=True,  # Perfox calls are plain request/response, no session to keep
     json_response=True,
     # The SDK only accepts Host: localhost by default, which would reject every call through a tunnel or a real domain.
