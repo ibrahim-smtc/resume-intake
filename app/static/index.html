@@ -98,6 +98,10 @@
     .badge.accepted { background: var(--green-bg); color: var(--green); }
     .badge.junk { background: var(--red-bg); color: var(--red); }
     .badge.needs_review { background: var(--amber-bg); color: var(--amber); }
+    .jstat { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .jstat.on { background: var(--green-bg); color: var(--green); }
+    .jstat.hold { background: var(--amber-bg); color: var(--amber); }
+    .jstat.off { background: var(--red-bg); color: var(--red); }
     .reason { margin: 6px 0 0; font-size: 14px; color: #3f4a58; }
     .note { margin-top: 12px; font-size: 13px; color: #8a5a00; }
     .err { color: var(--red); }
@@ -281,7 +285,7 @@
 
     <section class="hero" id="hero">
       <h1>Resumes in. Right roles out.</h1>
-      <p class="sub">It screens out the junk, reads each resume, creates the candidate in Questlight and matches them to your open roles. Just drop a file.</p>
+      <p class="sub">It screens out the junk, reads each resume, creates the candidate in Questlight and matches them to your jobs. Just drop a file.</p>
     </section>
 
     <div class="panel" id="panel">
@@ -799,20 +803,26 @@
       }
 
       if (r.roles) {
-        const names = { ok: "Best matching open roles", no_strong_match: "No strong match among the open roles", failed: "Role matching failed" };
+        const names = { ok: "Best matching roles", no_strong_match: "No strong match among the jobs", failed: "Role matching failed" };
         const kinds = { ok: "accepted", no_strong_match: "needs_review", failed: "junk" };
         box.appendChild(badge(names[r.roles.status] || r.roles.status, kinds[r.roles.status] || "needs_review"));
         box.appendChild(el("p", r.roles.message, "reason"));
         if (r.roles.matches.length) {
           const table = el("table", undefined, "roles");
           const head = el("tr");
-          ["#", "Role", "Score", "Skills matched", "Skills missing", "Experience"].forEach(h => head.appendChild(el("th", h)));
+          ["#", "Role", "Status", "Score", "Skills matched", "Skills missing", "Experience"].forEach(h => head.appendChild(el("th", h)));
           table.appendChild(head);
           r.roles.matches.forEach((m, i) => {
             const role = el("td", m.title);
             role.appendChild(el("div", [m.jobId, m.location].filter(Boolean).join(" · "), "small"));
+            const status = el("td");
+            if (m.status) {  // green for an active job, amber for one on hold, red for one closed or otherwise not open
+              const tag = el("span", m.status, "jstat " + (m.active ? "on" : m.status === "On Hold" ? "hold" : "off"));
+              if (m.statusDetail) tag.title = m.statusDetail;
+              status.appendChild(tag);
+            }
             const tr = el("tr");
-            tr.append(el("td", String(i + 1)), role, el("td", String(m.score)),
+            tr.append(el("td", String(i + 1)), role, status, el("td", String(m.score)),
               el("td", m.matchedSkills.join(", ") || "none"), el("td", m.missingSkills.join(", ") || "none"), el("td", m.experience));
             table.appendChild(tr);
           });

@@ -27,6 +27,10 @@
     .badge.accepted { background: #e3f4e6; color: #17612b; }
     .badge.junk { background: #fbe4e4; color: #8f2020; }
     .badge.needs_review { background: #fff1d6; color: #7a5200; }
+    .jstat { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .jstat.on { background: #e3f4e6; color: #17612b; }
+    .jstat.hold { background: #fff1d6; color: #7a5200; }
+    .jstat.off { background: #fbe4e4; color: #8f2020; }
     table.roles { width: 100%; margin-top: 12px; border-collapse: collapse; font-size: 13px; }
     table.roles th, table.roles td { text-align: left; padding: 8px 8px; border-bottom: 1px solid #eee; vertical-align: top; }
     table.roles th { color: #555; font-weight: 600; }
@@ -145,7 +149,7 @@
           result.appendChild(el("p", detail)).className = "reason";
         }
         if (r.roles) {
-          const rb = el("div", { ok: "Best matching open roles", no_strong_match: "No strong match among the open roles",
+          const rb = el("div", { ok: "Best matching roles", no_strong_match: "No strong match among the jobs",
             failed: "Role matching failed" }[r.roles.status] || r.roles.status);
           rb.className = "badge " + ({ ok: "accepted", no_strong_match: "needs_review", failed: "junk" }[r.roles.status] || "needs_review");
           result.appendChild(rb);
@@ -153,12 +157,18 @@
           if (r.roles.matches.length) {
             const table = el("table"); table.className = "roles";
             const head = el("tr");
-            ["#", "Role", "Score", "Skills matched", "Skills missing", "Experience"].forEach(h => head.appendChild(el("th", h)));
+            ["#", "Role", "Status", "Score", "Skills matched", "Skills missing", "Experience"].forEach(h => head.appendChild(el("th", h)));
             table.appendChild(head);
             r.roles.matches.forEach((m, i) => {
               const tr = el("tr");
               const role = el("td", m.title); role.appendChild(el("div", [m.jobId, m.location].filter(Boolean).join(" · "))).className = "sub";
-              tr.append(el("td", String(i + 1)), role, el("td", String(m.score)),
+              const status = el("td");
+              if (m.status) {  // green for an active job, amber for one on hold, red for one closed or otherwise not open
+                const tag = el("span", m.status); tag.className = "jstat " + (m.active ? "on" : m.status === "On Hold" ? "hold" : "off");
+                if (m.statusDetail) tag.title = m.statusDetail;
+                status.appendChild(tag);
+              }
+              tr.append(el("td", String(i + 1)), role, status, el("td", String(m.score)),
                 el("td", m.matchedSkills.join(", ") || "none"), el("td", m.missingSkills.join(", ") || "none"), el("td", m.experience));
               table.appendChild(tr);
             });

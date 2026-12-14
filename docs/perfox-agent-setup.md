@@ -46,7 +46,7 @@ parameters or its description): Perfox keeps a cached copy.
 | `process_resume` | The whole intake in one call, in a fixed order. The default. | yes (creates a profile) |
 | `provide_missing_details` | Stores details the recruiter typed for what the resume lacked (a job title, say) | no |
 | `create_profile` | Create the Questlight profile. Refuses if a required detail is missing; `fill_missing=true` saves "Not specified" instead | **yes** |
-| `match_roles` | The top 3 open jobs; needs a profile (new, or already existing). For a newly created profile with a strong match it also adds the candidate to those 3 jobs at the Screening stage (retries only failures) | **yes** (new profiles only) |
+| `match_roles` | The top 3 jobs, whatever their status (Active, On Hold, Closed...), each with its status; needs a profile (new, or already existing). For a newly created profile with a strong match it also adds the candidate to those 3 jobs at the Screening stage (retries only failures) | **yes** (new profiles only) |
 | `process_job_description` | A JD (attached PDF, DOCX, TXT or DOC, or pasted text) in, a Questlight job out: reads it with the JD parser, checks for the same open job, creates the job, starts Questlight's matching, and screens the best candidates (strong matches only, up to 3) | **yes** (creates a job, adds candidates to it) |
 | `provide_job_details` | Stores what the recruiter typed for what the JD lacked (the client, the salary range, the city...) | no |
 | `create_job` | Creates the job once nothing is missing (or with `allow_duplicate=true` when the recruiter said so), then screens candidates as above | **yes** |
@@ -102,12 +102,13 @@ HOW A FILE IS TAKEN IN
 
 HOW A RESUME IS TAKEN IN
 - Report only what the tool returned:
-  - decision "accepted": candidate name, experience, the profile outcome with the candidate ID, then the top roles with scores, matched and missing skills.
+  - decision "accepted": candidate name, experience, the profile outcome with the candidate ID, then the top roles with their status (Active, On Hold, Closed...), scores, matched and missing skills. Say each role's status as the tool gave it, and say plainly when a role is not active (active false): never call it open.
+  - inactive_notice (email only): when it is not empty, some of the top roles are not active. Put it after the list of roles, word for word.
   - decision "junk": say the file was discarded as not a resume, and why. "needs_review": a person must look at it, and why. "error": the error in plain words, then stop.
   - profile.status "duplicate": a profile with this email already exists, nothing changed. The check runs first, on the email written in the resume, so the resume is usually not even read and there is no candidate summary: report profile.existing (name, candidate_id, status in Questlight, whether a resume is on file). If existing.deleted is true, say it was deleted in Questlight and nothing was created. Never offer to create it again.
   - profile.resume_attached false on a created profile: say the profile was created but the resume file could not be attached (it can be uploaded in Questlight).
   - If profile.adjusted is not empty, tell the recruiter what was filled in or shortened, in plain words.
-  - roles_status "no_strong_match": no open role is a strong match (scores under 40).
+  - roles_status "no_strong_match": no role is a strong match (scores under 40).
   - screening: say which jobs the candidate was added to at the Screening stage (status "screened"), or what went wrong ("partial", "failed"). "skipped": say why (message).
 
 WHEN SOMETHING IS MISSING (this is how the profile gets completed)
@@ -215,7 +216,8 @@ gets its own link. This is the only link the email variant may contain.
 ### Telling an email sender how their form ended (optional)
 
 When the form creates the profile, our server emails the result (candidate, Questlight code, top roles) to the address the
-resume came from, through Perfox's `POST /api/v1/outbound`:
+resume came from, through Perfox's `POST /api/v1/outbound` (each top role with its status, and the "We will keep you updated..." sentence
+when some of them are not active):
 
 1. Add `PERFOX_AGENT_ID=<the agent's id>` to the environment and redeploy. Without it nothing is sent and nothing else changes.
 2. The same key as the WhatsApp message is used, so it needs the `conversations:write` scope (see the section above).

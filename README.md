@@ -2,11 +2,11 @@
 
 FastAPI application and MCP server integrating **Perfox** document extraction with **Questlight** ATS workflows.
 
-Recruiters interact via a Perfox agent (WhatsApp or chat over `POST /mcp`) or the built-in web UI (`/`). Uploaded resumes and job descriptions are validated locally, parsed via Perfox `extract_structured`, loaded into Questlight, and matched/screened against open roles or existing candidates.
+Recruiters interact via a Perfox agent (WhatsApp or chat over `POST /mcp`) or the built-in web UI (`/`). Uploaded resumes and job descriptions are validated locally, parsed via Perfox `extract_structured`, loaded into Questlight, and matched/screened against Questlight jobs (whatever their status: Active, On Hold, Closed...) or existing candidates.
 
 ## Workflow Overview
 
-- **Resume Intake (`app/pipeline.py`):** File validation (size, type, ZIP/DOCX bounds) -> rule-based junk/JD classification -> existing-candidate check by email (`GET /applicants/{email}`) -> structured extraction -> Questlight profile creation (or fill-in form `/fill/{token}` when required fields are missing) -> open-role scoring and top-3 Screening attachment.
+- **Resume Intake (`app/pipeline.py`):** File validation (size, type, ZIP/DOCX bounds) -> rule-based junk/JD classification -> existing-candidate check by email (`GET /applicants/{email}`) -> structured extraction -> Questlight profile creation (or fill-in form `/fill/{token}` when required fields are missing) -> job scoring (every job that is not deleted, each shown with its status) and top-3 Screening attachment.
 - **JD Intake (`app/job_pipeline.py`):** File/text validation -> JD extraction -> duplicate open-job check -> Questlight job creation -> semantic matching trigger -> ranking existing candidates and Screening strong matches.
 
 ## Project Structure

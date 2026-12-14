@@ -26,6 +26,7 @@ from pymongo import ASCENDING, ReturnDocument
 
 from app import settings
 from app.agent import downloads, intakes, notify
+from app.intake import matching
 from app.observability import audit
 
 MAX_TRIES = 2         # a file that was being read when the app stopped is read again once, then given up
@@ -47,6 +48,7 @@ POLL_S = 0.5          # how often a wait looks at the files
 # The longest a file name, a candidate's name and a list of missing details may be in the summary, so one line can never be
 # longer than an email and every line fits in one.
 NAME_MAX, CANDIDATE_MAX, MISSING_MAX, NOTE_MAX = 60, 40, 120, 200
+NOT_ACTIVE_NOTE = "Note: some of these positions are not active at the moment. " + matching.KEEP_UPDATED  # ends an email that lists one
 # Pictures in an email are signature logos (image001.png), never resumes: they are left out of the batch and the summary.
 IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".svg")
 
@@ -223,7 +225,7 @@ def reply_text(rows: list[dict]) -> str:
     limit here: that is only Perfox's limit on POST /outbound. A form that has expired is not given as a link."""
     rows = [_live(r) for r in rows]
     urls = [u for u in ((r.get("result") or {}).get("form_url") for r in rows) if u]
-    return _email(_head(len(rows)), [_line(n, row, 0) for n, row in enumerate(rows, 1)], urls)
+    return _email(_head(len(rows)), [_line(n, row, 0) for n, row in enumerate(rows, 1)], urls, any(_shows_inactive(r, 0) for r in rows))
 
 
 async def batch_result(batch_id: str, sender: str) -> dict:
@@ -379,7 +381,9 @@ def outcome(out: dict) -> dict:
            "missing": missing_words(out), "form_url": out.get("form_url"), "message": profile.get("message")}
     if out.get("top_roles"):
         top = out["top_roles"][0]
-        row["top_role"] = f"{top.get('title')} ({round(top.get('score') or 0)}/100)"
+        row["top_role"] = (f"{top.get('title')} ({round(top.get('score') or 0)}/100)"
+                           + (f" - Status: {top['status']}" if top.get("status") else ""))
+        row["top_active"] = top.get("active")  # False for a job that is on hold, closed or otherwise not open
     return row
 
 
@@ -453,32 +457,41 @@ def _head(total: int, number: int = 1, of: int = 1) -> str:
     return f"Hi,\n\nThe {total} file(s) you sent have been processed.{more}\n\n"
 
 
-def _tail(links: bool) -> str:
-    return ("\n\nThe fill-in links work for 30 minutes. After that, send those resumes again." if links else "") + \
+def _shows_inactive(row: dict, level: int) -> bool:
+    """Whether this file's line (at this level) shows a top role that is not active: only the fullest wording shows the top role."""
+    r = row.get("result") or {}
+    return level == 0 and r.get("outcome") == "created" and bool(r.get("top_role")) and r.get("top_active") is False
+
+
+def _tail(links: bool, inactive: bool = False) -> str:
+    return (f"\n\n{NOT_ACTIVE_NOTE}" if inactive else "") + \
+           ("\n\nThe fill-in links work for 30 minutes. After that, send those resumes again." if links else "") + \
            "\n\nRegards,\nRecruitment Team"
 
 
-def _email(head: str, lines: list[str], urls: list[str]) -> str:
-    return head + "\n".join(lines) + _tail(any(u in line for line in lines for u in urls))
+def _email(head: str, lines: list[str], urls: list[str], inactive: bool = False) -> str:
+    return head + "\n".join(lines) + _tail(any(u in line for line in lines for u in urls), inactive)
 
 
 def _build(rows: list[dict], level: int, urls: list[str]) -> list[str] | None:
     """The summary with every line at this level: one email when it fits, else as few emails as it takes, split BETWEEN lines.
     None when an email would be over Perfox's limit (only level 2 is always returned: its lines are short by construction)."""
     lines = [_line(n, row, level) for n, row in enumerate(rows, 1)]
-    one = _email(_head(len(rows)), lines, urls)
+    off = [_shows_inactive(row, level) for row in rows]
+    one = _email(_head(len(rows)), lines, urls, any(off))
     if len(one) <= notify.EMAIL_MAX:
         return [one]
-    room = notify.EMAIL_MAX - len(_head(len(rows), 99, 99)) - len(_tail(True))  # worst case for the words around the lines
-    groups: list[list[str]] = [[]]
+    room = notify.EMAIL_MAX - len(_head(len(rows), 99, 99)) - len(_tail(True, True))  # worst case for the words around the lines
+    groups: list[list[int]] = [[]]  # positions of the lines in each email
     size = 0
-    for line in lines:
+    for i, line in enumerate(lines):
         if groups[-1] and size + len(line) + 1 > room:
             groups.append([])
             size = 0
-        groups[-1].append(line)
+        groups[-1].append(i)
         size += len(line) + 1
-    emails = [_email(_head(len(rows), number, len(groups)), group, urls) for number, group in enumerate(groups, 1)]
+    emails = [_email(_head(len(rows), number, len(groups)), [lines[i] for i in group], urls, any(off[i] for i in group))
+              for number, group in enumerate(groups, 1)]
     return emails if level == 2 or all(len(e) <= notify.EMAIL_MAX for e in emails) else None
 
 

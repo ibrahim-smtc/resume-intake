@@ -174,25 +174,27 @@ async def load_into_questlight(run: audit.Run, data: bytes, ext: str, parsed: di
 
 
 async def match_open_roles(run: audit.Run, parsed: dict, text: str, profile: dict, allow_existing: bool = False):
-    """The "Match open roles" block. In the pipeline it runs only for a candidate whose profile was just created in
-    Questlight; allow_existing=True (the agent's match_roles tool, when a recruiter asks) also lets a candidate
-    whose profile already existed (a duplicate) through. A strong match ends with screen_top_roles (a new profile only)."""
+    """The "Match open roles" block (it matches against every job that is not deleted, whatever its status: see matching.py).
+    In the pipeline it runs only for a candidate whose profile was just created in Questlight; allow_existing=True (the
+    agent's match_roles tool, when a recruiter asks) also lets a candidate whose profile already existed (a duplicate)
+    through. A strong match ends with screen_top_roles (a new profile only)."""
     if profile["status"] != "created" and not (allow_existing and profile["status"] == "duplicate"):
         return None
     with tracing.span("match open roles") as s:
         result = await matching.match_roles(parsed, text)
-        s.set(outcome=result["status"], open_jobs=result["open_jobs"])
+        s.set(outcome=result["status"], jobs=result["jobs"], active_jobs=result["active_jobs"])
         if result["status"] == "failed":
             s.fail(result["message"])
     run.log("match_roles", result["status"], result["message"], record_id=profile.get("applicantId"),
-            open_jobs=result["open_jobs"], top=[{"jobId": m["jobId"], "score": m["score"]} for m in result["matches"]])
+            jobs=result["jobs"], active_jobs=result["active_jobs"],
+            top=[{"jobId": m["jobId"], "score": m["score"], "status": m["status"]} for m in result["matches"]])
     await screen_top_roles(run, profile, result)
     return result
 
 
 async def screen_top_roles(run: audit.Run, profile: dict, roles: dict):
-    """After matching: puts a candidate whose profile was just created on their best matching jobs (up to 3) at the Screening
-    stage in Questlight. The outcome is stored on roles["screening"] and on each match as m["screening"]. Runs only for a
+    """After matching: puts a candidate whose profile was just created on their best matching jobs (up to 3, whatever their
+    status: Active, On Hold, Closed...) at the Screening stage in Questlight. The outcome is stored on roles["screening"] and on each match as m["screening"]. Runs only for a
     new profile (an existing one has no ID here) and only when matching found a strong match. Safe to call again: jobs
     already done are skipped and only the ones that failed are retried. Returns roles["screening"], or None when the
     candidate is not a new profile or there are no matches."""

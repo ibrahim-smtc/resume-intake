@@ -1,7 +1,7 @@
 """Shaping results for the agent: short, with decision flags and a few plain facts, never the full parsed resume."""
 from app import pipeline, settings
 from app.agent.intakes import Intake
-from app.intake import questlight
+from app.intake import matching, questlight
 from app.observability import tracing
 
 TOP_SKILLS = 20  # skills listed back to the agent; the profile in Questlight gets all of them
@@ -24,10 +24,18 @@ def candidate(parsed):
 
 
 def top_roles(roles):
-    return [{"title": m["title"], "job_id": m["jobId"], "score": m["score"], "location": m["location"],
+    """The matched jobs. status is what to write next to the job ("Active", "On Hold (not active)"); active is false for a job
+    that is on hold, closed or otherwise not open; status_detail is Questlight's own word for it when that says more."""
+    return [{"title": m["title"], "job_id": m["jobId"], "status": matching.status_words(m) or None, "active": m.get("active"),
+             "status_detail": m.get("statusDetail") or None, "score": m["score"], "location": m["location"],
              "matched_skills": m["matchedSkills"][:8], "missing_skills": m["missingSkills"][:8],
              "experience": m["experience"], "screening": (m.get("screening") or {}).get("status")}
             for m in (roles or {}).get("matches") or []]
+
+
+def inactive_notice(roles):
+    """The sentence for the end of an email when some matched jobs are not active (None when they all are)."""
+    return matching.inactive_notice((roles or {}).get("matches") or [])
 
 
 def screening(roles):
@@ -74,7 +82,7 @@ def for_agent(result: dict) -> dict:
         "missing_recommended": result.get("missing_recommended") or [],
         "note": result.get("warning"),
         "roles_status": roles.get("status"), "roles_message": roles.get("message"), "top_roles": top_roles(roles),
-        "screening": screening(roles), "trace_id": (result.get("trace") or {}).get("trace_id"),
+        "inactive_notice": inactive_notice(roles), "screening": screening(roles), "trace_id": (result.get("trace") or {}).get("trace_id"),
         "timings_s": tracing.stage_seconds(result.get("trace")),
     }
 
@@ -99,12 +107,12 @@ def status_of(intake: Intake) -> dict:
            "info_complete": not missing, "missing_required": missing, "missing_items": items,
            "missing_recommended": questlight.missing_recommended(checked["applicant"]) if checked else [],
            "note": None, "roles_status": roles.get("status"), "roles_message": roles.get("message"),
-           "top_roles": top_roles(roles), "screening": screening(roles), "file_id": intake.id}
+           "top_roles": top_roles(roles), "inactive_notice": inactive_notice(roles), "screening": screening(roles), "file_id": intake.id}
     hint = next_hint(profile.get("status"))
     if hint:
         out["next"] = hint
     elif not roles:
-        out["next"] = "match_roles(file_id) shows the best matching open roles"
+        out["next"] = "match_roles(file_id) shows the best matching roles"
     return out
 
 
