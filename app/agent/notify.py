@@ -3,6 +3,7 @@ on email with POST /outbound (sent as written, from the address on the agent's E
 import httpx
 
 from app import net, settings
+from app.emails import EMAIL_RE
 from app.intake import matching
 
 TIMEOUT_S = 8
@@ -30,6 +31,9 @@ def message_for(intake) -> str:
     matches = [m for m in roles.get("matches") or [] if (m.get("screening") or {}).get("status") in ("screened", "already")]
     if profile.get("status") != "created":
         return head
+    mailed = candidate_email_note(getattr(intake, "candidate_email", None))  # only when the recruiter said the candidate applied
+    if mailed:
+        head += "\n" + mailed
     if matches:
         lines = [f"- {m['title']} ({round(m['score'])}/100)" + (f" - {matching.status_words(m)}" if m.get("status") else "")
                  for m in matches[:3]]
@@ -79,6 +83,9 @@ def email_for(intake) -> str:
                 parts.append(notice)
         elif roles.get("status") == "no_strong_match":
             parts.append("No role is a strong match (none scored 40 or more).")
+        mailed = candidate_email_note(getattr(intake, "candidate_email", None))  # only when the recruiter said the candidate applied
+        if mailed:
+            parts.append(mailed)
     text = "Hi,\n\n" + "\n\n".join(parts) + "\n\nRegards,\nRecruitment Team"
     return text[:EMAIL_MAX]
 
@@ -142,6 +149,98 @@ async def _email(intake, address: str) -> dict:
     if got.get("send_authorized") is False:  # the conversation started, but the agent has no Email Sender, so nothing went out
         return {"status": "failed", "message": "Perfox did not send the email: the agent has no Email Sender (send_authorized false)"}
     return {"status": "sent", "message": "the outcome was emailed to whoever sent the resume"}
+
+
+# ---------- the candidate's own confirmation email ----------
+# Sent only when the recruiter said the candidate applied to us directly (intake.applied), the profile has just been created, and
+# CANDIDATE_EMAIL_ENABLED is on. Never for a candidate who is already in Questlight, and never to an address outside
+# CANDIDATE_EMAIL_ONLY_TO when that is set.
+
+def candidate_greeting(intake) -> str:
+    """"Hi Ravi Kumar,", or just "Hi," when the name is missing or is not a plain name (letters, spaces, dots, apostrophes, hyphens):
+    the name comes from the resume, so nothing else is allowed into an email that goes out from the company's address."""
+    name = _name(intake)
+    if not name or len(name) > 80 or not all(ch.isalpha() or ch in " .'’-" for ch in name):
+        return "Hi,"
+    if name.isupper() or name.islower():  # "RAVI KUMAR" or "ravi kumar": written as a name
+        name = name.title()
+    return f"Hi {name},"
+
+
+def candidate_email_text(intake) -> str:
+    """What the candidate reads. Plain text, no links, nothing from the recruiter's side (no job, no score)."""
+    return "\n\n".join([
+        candidate_greeting(intake),
+        "Thank you for applying. We have received your application, and your profile has been registered with us in Questlight.",
+        "Our recruitment team will review your profile and will get in touch with you if a suitable opportunity is available.",
+        "Regards,\nRecruitment Team",
+    ])
+
+
+def candidate_email_note(result) -> str:
+    """One sentence for the recruiter about how emailing the candidate went ("" when the recruiter did not ask for it)."""
+    if not result:
+        return ""
+    if result.get("status") == "sent":
+        return "The candidate was emailed."
+    if result.get("status") == "sending":
+        return "The candidate is being emailed."
+    return f"The candidate was not emailed: {result.get('message') or 'unknown reason'}."
+
+
+def _on_test_list(address: str) -> bool:
+    only = settings.CANDIDATE_EMAIL_ONLY_TO
+    if not only:
+        return True
+    address = address.lower()
+    return any(address == x.lower() or (x.startswith("@") and address.endswith(x.lower())) for x in only)
+
+
+async def candidate_email(intake) -> dict | None:
+    """Emails the candidate that the application and profile have been received, once per file. Returns how it went
+    ({"status": sent | skipped | failed | sending, "message"}, kept on intake.candidate_email), or None when the recruiter did not say
+    the candidate applied, or the profile does not exist yet (call again when it does). Never raises. A sent or failed email is
+    never tried again: a second try could email the person twice."""
+    try:
+        if not getattr(intake, "applied", False):
+            return None
+        status = (intake.profile or {}).get("status")
+        if status == "duplicate":
+            intake.candidate_email = {"status": "skipped", "message": "this candidate is already in Questlight, so nothing was sent"}
+            return intake.candidate_email
+        if status != "created":
+            return None
+        earlier = getattr(intake, "candidate_email", None)
+        if earlier and earlier.get("status") in ("sending", "sent", "failed"):
+            return earlier
+        address = str((intake.parsed or {}).get("email") or "").strip()
+        agent = settings.CANDIDATE_EMAIL_AGENT_ID or settings.PERFOX_AGENT_ID
+        if not settings.CANDIDATE_EMAIL_ENABLED:
+            result = {"status": "skipped", "message": "emails to candidates are switched off"}
+        elif not address:
+            result = {"status": "skipped", "message": "the resume shows no email address"}
+        elif not EMAIL_RE.match(address) or any(ch in address for ch in ',;<>"'):
+            result = {"status": "skipped", "message": "the email address on the resume doesn't look valid"}
+        elif not _on_test_list(address):
+            result = {"status": "skipped", "message": "the address is not on the test list"}
+        elif not (_key() and agent and settings.PERFOX_BASE_URL):
+            result = {"status": "skipped", "message": "no Perfox agent or key is set up to send it"}
+        else:
+            intake.candidate_email = {"status": "sending", "message": "the email is being sent"}  # set before waiting: no second send
+            failed, got = await _send("/outbound", {"agent_id": agent, "channel": "email", "to": address,
+                                                    "opening_message": candidate_email_text(intake)}, "email to the candidate")
+            if failed:
+                result = {"status": "failed", "message": failed["message"]}
+            elif got.get("send_authorized") is False:  # the conversation started, but the agent has no Email Sender
+                result = {"status": "failed", "message": "Perfox did not send it: the agent has no Email Sender (send_authorized false)"}
+            else:
+                result = {"status": "sent", "message": "the candidate was emailed"}
+        intake.candidate_email = result
+        intake.run.log("notify_candidate", result["status"], result["message"])  # the outcome only: never the address
+        return result
+    except Exception as exc:  # a confirmation email must never break the intake
+        intake.candidate_email = {"status": "failed", "message": f"unexpected error ({type(exc).__name__})"}
+        return intake.candidate_email
 
 
 async def form_result(intake) -> dict:

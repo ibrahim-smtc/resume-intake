@@ -137,6 +137,7 @@
     if (!created) facts.append(el("li", "A profile with this email already exists, so nothing was changed."));
     if (created && p.resume_attached === false) facts.append(el("li", "Created without the resume file: it can be uploaded in Questlight."));
     if ((p.adjusted || []).length) facts.append(el("li", "Filled in or shortened: " + p.adjusted.join("; ")));
+    if (created && res.candidate_email) facts.append(el("li", res.candidate_email));
     box.append(facts);
     const roles = res.top_roles || [];
     if (roles.length) {

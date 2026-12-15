@@ -106,11 +106,12 @@ def _repeat_key(sender: str, files: list[dict]) -> str:
     return hashlib.sha256("\n".join([sender.lower(), *links]).encode()).hexdigest()
 
 
-async def queue(files: list[dict], sender: str, wait: bool = False) -> dict:
+async def queue(files: list[dict], sender: str, wait: bool = False, applied: bool = False) -> dict:
     """Takes the batch in; the files are downloaded in the background right away. With wait (the agent's prompt asks for it) it then
     waits (await_reply) for the batch to finish: when it does, the answer carries the summary for the agent's own reply, else it says
     the summary will be emailed. Without wait (an agent whose prompt does not know about replies) it answers at once and the summary
-    is emailed, the way it always was: such an agent would say "a summary email will follow", so none may be swallowed."""
+    is emailed, the way it always was: such an agent would say "a summary email will follow", so none may be swallowed.
+    applied: the recruiter said these candidates applied to us, so each new profile's candidate gets a confirmation email."""
     files = [f for f in files if isinstance(f, dict) and str(f.get("file_url") or "").strip() and not _is_image(f)]
     if not files:
         return {"ok": False, "error": "no files: pass files=[{file_url, file_name}, ...]"}
@@ -129,6 +130,8 @@ async def queue(files: list[dict], sender: str, wait: bool = False) -> dict:
               "created": now, "result": {"outcome": "skipped", "reason": f"more than {max_files()} files in one email"}}
              for n, f in enumerate(over)]
     batch = {"_id": batch_id, "key": key, "sender": sender, "status": "open", "files": len(rows), "created": now}
+    if applied:
+        batch["applied"] = True
     if wait and reply_wait() > 0:  # the worker leaves it alone while the agent waits for it (see _due)
         batch["reply_until"] = now + timedelta(seconds=reply_wait() + HOLD_EXTRA_S)
 
@@ -236,10 +239,11 @@ async def batch_result(batch_id: str, sender: str) -> dict:
     return _answer(batch["_id"], batch["files"], await await_reply(batch["_id"]))
 
 
-async def queue_uploads(files: list[tuple[str, bytes | None, str]]) -> dict:
+async def queue_uploads(files: list[tuple[str, bytes | None, str]], applied: bool = False) -> dict:
     """The web page's batch: files already in hand, as (name, bytes or None, problem). A file with a problem, a repeat, or one over
     the limit is listed with its reason. There is no sender, so no summary email: the page asks GET /api/bulk/{id} and shows
-    each outcome itself (and the fill-in form of a resume with missing details)."""
+    each outcome itself (and the fill-in form of a resume with missing details). applied: the recruiter ticked "the candidates
+    applied", so each new profile's candidate gets a confirmation email."""
     batch_id = secrets.token_urlsafe(12)
     now, seen, rows = _now(), set(), []
     for n, (name, data, problem) in enumerate(files):
@@ -256,6 +260,8 @@ async def queue_uploads(files: list[tuple[str, bytes | None, str]]) -> dict:
             row.update(status="queued", data=Binary(data))
         rows.append(row)
     batch = {"_id": batch_id, "key": batch_id, "sender": "", "source": "web", "status": "open", "files": len(rows), "created": now}
+    if applied:
+        batch["applied"] = True
 
     def save():
         _batches().insert_one(batch)
@@ -352,9 +358,10 @@ async def _run() -> None:
 async def _read(job: dict) -> dict:
     """One file through the same intake as process_resume. Returns the short outcome kept for the summary."""
     from app.agent import tools  # here, not at the top: tools imports this module
-    sender = await asyncio.to_thread(lambda: (_batches().find_one({"_id": job["batch_id"]}, {"sender": 1}) or {}).get("sender", ""))
+    batch = await asyncio.to_thread(lambda: _batches().find_one({"_id": job["batch_id"]}, {"sender": 1, "applied": 1}) or {})
+    sender, applied = batch.get("sender", ""), bool(batch.get("applied"))
     try:
-        out = await asyncio.wait_for(tools._take_resume(job["name"], bytes(job["data"]), None), FILE_TIMEOUT_S)
+        out = await asyncio.wait_for(tools._take_resume(job["name"], bytes(job["data"]), None, applied), FILE_TIMEOUT_S)
     except TimeoutError:
         return {"outcome": "error", "error": f"reading it took longer than {FILE_TIMEOUT_S // 60} minutes"}
     except Exception as exc:
@@ -384,6 +391,9 @@ def outcome(out: dict) -> dict:
         row["top_role"] = (f"{top.get('title')} ({round(top.get('score') or 0)}/100)"
                            + (f" - Status: {top['status']}" if top.get("status") else ""))
         row["top_active"] = top.get("active")  # False for a job that is on hold, closed or otherwise not open
+    mail = out.get("candidate_email")
+    if mail and row["outcome"] == "created":  # the recruiter said the candidate applied: how emailing them went
+        row["cand_mail"], row["cand_mail_why"] = mail.get("status"), mail.get("message")
     return row
 
 
@@ -430,6 +440,11 @@ def _line(n: int, row: dict, level: int = 0) -> str:
         text = f"profile created (ID {r.get('candidate_id') or '?'})"
         if level == 0 and r.get("top_role"):
             text += f". Top role: {r['top_role']}"
+        if r.get("cand_mail") and level < 2:
+            if r["cand_mail"] == "sent":
+                text += ". Candidate emailed"
+            else:
+                text += ". Candidate not emailed" + (f" ({_fit(r.get('cand_mail_why'), 70)})" if level == 0 and r.get("cand_mail_why") else "")
     elif kind == "duplicate":
         text = "already in Questlight" + (f" ({r['candidate_id']})" if r.get("candidate_id") else "") + ", nothing changed"
     elif kind in ("not_created", "skipped") and r.get("form_url"):
