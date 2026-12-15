@@ -256,8 +256,9 @@ Settings (all optional; nothing is sent unless the first is `true`):
 3. `CANDIDATE_EMAIL_ONLY_TO=a@x.com,@skill-mine.com`: while testing, only these addresses (or whole `@domain`s) can get it. Leave
    empty to allow any address.
 
-It goes through the same `POST /api/v1/outbound` as the other emails, so it arrives with Perfox's fixed subject ("Your inquiry") and
-needs the agent to have an Email Sender. After changing the tools, click **Rediscover**; after changing the prompt, import
+It goes through the same `POST /api/v1/outbound` as the other emails and needs the agent to have an Email Sender. The candidate
+has no email thread with the agent, so our server sets the subject itself: "Your application has been received" (Perfox's optional
+`subject` field, email only; without it Perfox would use the first line of the message). After changing the tools, click **Rediscover**; after changing the prompt, import
 `workflow_candidate_email.json` (or add the CANDIDATE APPLIED lines by hand).
 
 ### Several resumes in one email (bulk)
