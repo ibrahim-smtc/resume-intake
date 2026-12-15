@@ -143,7 +143,7 @@ async def existing_step(run: audit.Run, email: str, text: str = "", name_check: 
         message = ("a profile with this email was found in Questlight but it has been deleted there: nothing was created "
                    "or changed, a person has to decide whether it is brought back")
     else:
-        message = "this candidate is already in Questlight, so nothing was created or changed"
+        message = "this candidate is already in Questlight, so no new profile was created"
     return {"status": "duplicate", "message": message, "applicantId": found.get("applicantId"), "id": found["id"],
             "existing": {"name": found["name"], "candidate_status": found["candidate_status"],
                          "has_resume": found["has_resume"], "deleted": found["deleted"]}}, known

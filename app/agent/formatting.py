@@ -44,10 +44,15 @@ def screening(roles):
 
 
 def profile_view(profile: dict) -> dict:
-    return {"status": profile.get("status"), "message": profile.get("message"),
+    view = {"status": profile.get("status"), "message": profile.get("message"),
             "candidate_id": profile.get("applicantId"), "resume_attached": profile.get("resume_attached"),
             "adjusted": profile.get("adjusted") or [],
             **({"existing": profile["existing"]} if profile.get("existing") else {})}
+    url = questlight.existing_url(profile)  # a candidate already in Questlight: where to open the profile
+    if url:
+        view["profile_url"] = url
+        view["candidate_id_link"] = questlight.id_link(view["candidate_id"], url)
+    return view
 
 
 def next_hint(status):
@@ -55,8 +60,9 @@ def next_hint(status):
     if status == "failed":
         return "create_profile(file_id) retries the creation"
     if status == "duplicate":
-        return ("tell the recruiter this candidate is already in Questlight (see profile.existing: its code, status, whether a resume "
-                "is on file) and that nothing was changed or created")
+        return ("tell the recruiter this candidate is already in Questlight and to check the profile there (see profile.existing: its "
+                "status, whether a resume is on file). Write the candidate ID as profile.candidate_id_link, which is a link to the "
+                "profile (profile.candidate_id on its own when there is no link)")
     if status in ("not_created", "skipped"):
         return ("ask the recruiter for each missing item, then provide_missing_details(file_id, answers) and "
                 "create_profile(file_id); or create_profile(file_id, fill_missing=true) if they say to go ahead without it")

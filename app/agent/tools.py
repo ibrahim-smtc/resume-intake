@@ -76,8 +76,10 @@ async def process_resume(file_url: str, file_name: str = "", candidate_applied: 
       or "error" (see error).
     - candidate: name, contact details, experience, skills, as read from the resume.
     - profile_created / profile.status: "created" (new profile, see candidate_id), "duplicate" (a profile with this
-      email already exists, nothing changed: the check runs first, so the resume is often not even read and there is no
-      candidate summary; profile.existing has its name, code, status in Questlight, whether a resume is on file and
+      email already exists, so no new profile was created: the check runs first, so the resume is often not even read and
+      there is no candidate summary. Say the candidate is already in Questlight and ask the recruiter to check the profile
+      there, writing the ID as profile.candidate_id_link (a link to the profile; the plain ID when there is none);
+      profile.existing has its name, status in Questlight, whether a resume is on file and
       deleted=true when it was deleted there: say so plainly and do not offer to create it), "not_created" (required info missing), "failed" or "skipped".
     - profile.resume_attached: true when the resume file is stored on the profile (Questlight also makes the masked CV
       from it). false on a created profile means it was created WITHOUT the file: say so.
@@ -335,7 +337,7 @@ async def create_profile(file_id: str, fill_missing: bool = False) -> dict:
     have been parsed. Refuses (nothing is written) when a required detail is missing: ask the recruiter for it and
     store the answer with provide_missing_details first. Only when the recruiter says to go ahead without it, pass
     fill_missing=true: the missing job titles, company names, degrees or institutions are saved as "Not specified".
-    status: "created" (see candidate_id), "duplicate" (a profile with this email exists, nothing changed),
+    status: "created" (see candidate_id), "duplicate" (a profile with this email exists, so no new profile was created),
     "not_created" (required info missing, see missing_items), "failed" or "skipped". Safe to repeat: a created or
     duplicate result is returned as saved, never sent to Questlight twice; anything else is tried again."""
     intake, err = _resume_intake(file_id)
@@ -387,7 +389,7 @@ async def match_roles(file_id: str) -> dict:
                 "create_profile first (matching only runs for candidates that are in Questlight)"}
     if intake.parsed is None:  # an existing candidate found by email: the resume itself was never read
         return {"ok": False, "file_id": intake.id, "error": "this candidate is already in Questlight and their resume was not "
-                "read, so there is nothing to match: tell the recruiter nothing was changed"}
+                "read, so there is nothing to match: tell the recruiter the candidate is already in Questlight"}
     async with intake.lock, _traced(intake.run, "match_roles") as trace:  # one screening at a time (see create_profile)
         if intake.roles is None or intake.roles["status"] == "failed":
             intake.roles = await pipeline.match_open_roles(intake.run, intake.parsed, intake.text, intake.profile, allow_existing=True)
