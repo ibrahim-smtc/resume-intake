@@ -8,6 +8,9 @@ from app.intake import matching
 
 TIMEOUT_S = 8
 EMAIL_MAX = 2000  # Perfox's limit for an outbound opening message
+# The candidate has not written to the agent, so there is no email thread to take a subject from: without one Perfox uses the first
+# line of the message ("Hi Ravi,"). Perfox's optional "subject" on /outbound (email only) sets it.
+CANDIDATE_SUBJECT = "Your application has been received"
 SCREENING_WORDS = {"screened": "added to Screening", "already": "already on this job", "failed": "Screening failed",
                    "skipped": "not screened"}
 
@@ -227,7 +230,7 @@ async def candidate_email(intake) -> dict | None:
             result = {"status": "skipped", "message": "no Perfox agent or key is set up to send it"}
         else:
             intake.candidate_email = {"status": "sending", "message": "the email is being sent"}  # set before waiting: no second send
-            failed, got = await _send("/outbound", {"agent_id": agent, "channel": "email", "to": address,
+            failed, got = await _send("/outbound", {"agent_id": agent, "channel": "email", "to": address, "subject": CANDIDATE_SUBJECT,
                                                     "opening_message": candidate_email_text(intake)}, "email to the candidate")
             if failed:
                 result = {"status": "failed", "message": failed["message"]}
