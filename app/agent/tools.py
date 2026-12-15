@@ -5,7 +5,7 @@ import os
 from datetime import date
 
 from app import job_pipeline, pipeline, settings
-from app.agent import bulk, chat_bridge, downloads, formatting, forms, intakes
+from app.agent import bulk, chat_bridge, downloads, formatting, forms, intakes, notify
 from app.agent.mcp_app import end_user_email, end_user_phone, mcp
 from app.intake import candidates, corrections, jobs, matching, questlight
 from app.observability import audit, tracing
@@ -40,12 +40,18 @@ def _offer_form(out: dict, intake) -> dict:
 
 
 @mcp.tool()
-async def process_resume(file_url: str, file_name: str = "") -> dict:
+async def process_resume(file_url: str, file_name: str = "", candidate_applied: bool = False) -> dict:
     """Process ONE candidate resume the recruiter has shared (PDF or DOCX). USE THIS BY DEFAULT for an attached file.
     If the file turns out to be a job description, the JD intake runs instead and the result has kind "job_description"
     (report it as described under process_job_description).
 
     Pass the URL of the uploaded file exactly as received (the attachment URL), and its file name if known.
+    candidate_applied: leave it false (the default) unless the recruiter's OWN words say this candidate applied to us (for example
+    "he applied", "she applied directly", "this is an applicant", "send them the confirmation"). Never guess it, and never set it
+    because a resume looks like an application. When it is true and a NEW profile is created, the candidate is sent a confirmation
+    email; the result then has candidate_email (status "sent", "skipped" or "failed", with a message): tell the recruiter in one
+    sentence. It is never sent for a candidate already in Questlight. If the recruiter says only later that the candidate applied,
+    call process_resume again for the same file with candidate_applied=true: nothing is processed twice, and only then the email goes.
     This runs the whole intake in a fixed order: junk check, resume parsing, creating the candidate profile in
     Questlight, ranking Questlight's jobs for the new candidate (whatever their status: Active, On Hold, Closed...), then (for a
     strong match) putting the candidate on the best 3 jobs at the Screening stage in Questlight. Call it once per file. If you call it
@@ -89,16 +95,21 @@ async def process_resume(file_url: str, file_name: str = "") -> dict:
     token = _upload_token(file_url)
     earlier = intakes.find(file_url)
     if earlier and earlier.parse_done:  # already processed in this chat (a resume or a JD): say where it stands, don't run it again
+        if candidate_applied and earlier.kind == "resume" and not earlier.applied:  # the recruiter says so only now
+            earlier.applied = True
+            await notify.candidate_email(earlier)
         return _where_it_stands(earlier)
     key = token or intakes.file_key(file_url)
-    return await _once(key, lambda: _resume_job(file_url, file_name, key), "process_resume")
+    return await _once(key, lambda: _resume_job(file_url, file_name, key, bool(candidate_applied)), "process_resume")
 
 
 @mcp.tool()
-async def queue_resumes(files: list[dict[str, str]], wait: bool = False) -> dict:
+async def queue_resumes(files: list[dict[str, str]], wait: bool = False, candidate_applied: bool = False) -> dict:
     """Take in SEVERAL resumes from ONE email at once (email only). Use this instead of process_resume when an email has 2 or
     more resume files (.pdf, .docx). files is a list of {"file_url": ..., "file_name": ...}, one per resume, URLs exactly as received.
     Only the resumes attached to THIS email: never files from an earlier email in the thread (list_attachments shows those too).
+    candidate_applied: false (the default) unless the recruiter's OWN words say these candidates applied to us. When true, the
+    candidate of each NEW profile is sent a confirmation email (never one already in Questlight); the summary says how it went.
 
     The files are read one by one in the background. Pass wait=true: the call then waits up to about 22 seconds for all of them,
     and the result says what to do next, by its status:
@@ -119,7 +130,7 @@ async def queue_resumes(files: list[dict[str, str]], wait: bool = False) -> dict
         return {"ok": False, "reason": "unavailable",
                 "next": "summary emails are not set up on this server: call process_resume once for each file instead"}
     try:
-        return await bulk.queue(files, sender, bool(wait))
+        return await bulk.queue(files, sender, bool(wait), bool(candidate_applied))
     except audit.STORE_ERRORS as exc:
         print(f"[bulk] WARNING: couldn't queue a batch ({audit.short(exc)})", flush=True)
         return {"ok": False, "reason": "unavailable",
@@ -143,11 +154,11 @@ async def batch_result(batch_id: str) -> dict:
                 "next": "stop waiting: reply briefly that you got the resumes and that a summary email will follow"}
 
 
-async def _resume_job(file_url: str, file_name: str, token) -> dict:
+async def _resume_job(file_url: str, file_name: str, token, applied: bool = False) -> dict:
     data, name, err = await downloads.download(file_url, file_name)
     if err:
         return {"ok": False, "decision": "error", "error": err, "profile_created": False}
-    return await _take_resume(name, data, token)
+    return await _take_resume(name, data, token, applied)
 
 
 # The intakes running right now, by file (upload token, or the https link). The whole intake takes 15-60 s and a caller may
@@ -185,9 +196,10 @@ async def _once(key: str, start, tool: str = "process_resume", **wording):
     return task.result() if task in done else _still_working(tool, **wording)
 
 
-async def _take_resume(name: str, data: bytes, token) -> dict:
+async def _take_resume(name: str, data: bytes, token, applied: bool = False) -> dict:
     """The resume intake for a downloaded file. A file that turns out to be a job description goes to the JD intake
-    instead (pipeline.process_file does that), and the answer is the JD's."""
+    instead (pipeline.process_file does that), and the answer is the JD's. applied: the recruiter said the candidate applied, so
+    the candidate of a newly created profile is sent a confirmation email."""
     state = {}
     result = await pipeline.process_file(name, data, CHANNEL, state)
     if result.get("kind"):  # it was a job description: the JD intake ran
@@ -197,11 +209,23 @@ async def _take_resume(name: str, data: bytes, token) -> dict:
     if intake:  # the same file can now be followed up: supply what is missing, retry, match roles
         intake.notify_phone = end_user_phone.get()  # where a fill-in form's outcome is sent: the WhatsApp number,
         intake.notify_email = end_user_email.get()  # or, on email, the address the resume came from
+        intake.applied = bool(applied)
+        await notify.candidate_email(intake)  # does something only when applied and the profile was just created; never raises
+        _show_candidate_email(out, intake)
         out["file_id"] = intake.id
         hint = formatting.next_hint((out["profile"] or {}).get("status"))
         if hint:
             out["next"] = hint
         _offer_form(out, intake)
+    elif applied and (out.get("profile") or {}).get("status") == "duplicate":  # found in Questlight before the resume was read
+        out["candidate_email"] = {"status": "skipped", "message": "this candidate is already in Questlight, so nothing was sent"}
+    return out
+
+
+def _show_candidate_email(out: dict, intake) -> dict:
+    """Adds candidate_email (how emailing the candidate went) to a result, when the recruiter asked for it."""
+    if intake.candidate_email:
+        out["candidate_email"] = dict(intake.candidate_email)
     return out
 
 
@@ -226,7 +250,7 @@ def _where_it_stands(intake: intakes.Intake) -> dict:
         if hint:
             out["next"] = hint
         return out
-    return _offer_form(formatting.status_of(intake), intake)
+    return _offer_form(_show_candidate_email(formatting.status_of(intake), intake), intake)
 
 
 def _resume_intake(ref: str):
@@ -336,10 +360,11 @@ async def create_profile(file_id: str, fill_missing: bool = False) -> dict:
             missing, recommended, profile = await pipeline.load_into_questlight(
                 intake.run, intake.data, intake.ext, intake.parsed, fill=fill_missing)
             intake.profile = profile
-    return _offer_form({"ok": True, "file_id": intake.id, "profile_created": profile["status"] == "created",
+    await notify.candidate_email(intake)  # a profile created just now (the form, or the recruiter's answers): confirm to the candidate
+    return _offer_form(_show_candidate_email({"ok": True, "file_id": intake.id, "profile_created": profile["status"] == "created",
                         "profile": formatting.profile_view(profile),
                         "info_complete": not missing, "missing_required": missing, "missing_items": profile.get("missing_items") or [],
-                        "missing_recommended": recommended, "trace_id": trace.id}, intake)
+                        "missing_recommended": recommended, "trace_id": trace.id}, intake), intake)
 
 
 @mcp.tool()

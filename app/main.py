@@ -93,7 +93,8 @@ def fill_page(token: str):
 @app.get("/api/config")
 def config():
     """Tells the page how to work: through the Perfox agent (webhook configured) or straight into the pipeline."""
-    return {"agent": chat_bridge.configured(), "max_mb": settings.MAX_UPLOAD_MB, "max_files": bulk.max_files()}
+    return {"agent": chat_bridge.configured(), "max_mb": settings.MAX_UPLOAD_MB, "max_files": bulk.max_files(),
+            "candidate_email": settings.CANDIDATE_EMAIL_ENABLED}  # the page shows "the candidate applied" only when it can do something
 
 
 @app.get("/api/tools")
@@ -103,9 +104,10 @@ def tools():
 
 
 @app.post("/api/bulk")
-async def bulk_upload(files: list[UploadFile] = File(...)):
+async def bulk_upload(files: list[UploadFile] = File(...), applied: str = Form("")):
     """Several resumes from the page at once: queued like an emailed batch (app/agent/bulk.py) and read one at a time. Answers at
-    once with a batch id; the page asks GET /api/bulk/{id} for each file's outcome."""
+    once with a batch id; the page asks GET /api/bulk/{id} for each file's outcome. applied ("true" when the recruiter ticked
+    "the candidates applied to us"): each new profile's candidate is sent a confirmation email."""
     taken = []
     for upload in files[:bulk.max_files() + 1]:   # one past the limit is enough for it to be listed as left out
         name = Path(upload.filename or "unnamed").name
@@ -119,7 +121,7 @@ async def bulk_upload(files: list[UploadFile] = File(...)):
     if not taken:
         raise HTTPException(400, "no files were sent")
     try:
-        return await bulk.queue_uploads(taken)
+        return await bulk.queue_uploads(taken, applied.strip().lower() in ("1", "true", "yes", "on"))
     except audit.STORE_ERRORS as exc:
         raise HTTPException(503, f"MongoDB is unavailable ({type(exc).__name__}), so a batch can't be queued: send the files one at a time") from None
 

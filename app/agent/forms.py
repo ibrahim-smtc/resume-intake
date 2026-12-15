@@ -142,10 +142,13 @@ def _errors(exc: ValidationError) -> dict:
 def _result(intake) -> dict:
     roles = intake.roles or {}
     total = (intake.parsed or {}).get("total_experience") or {}
-    return {"file": intake.name, "name": _clean((intake.parsed or {}).get("name")), "profile": formatting.profile_view(intake.profile or {}),
-            "experience": f"{total.get('years') or 0} years {total.get('months') or 0} months" if total else None,
-            "roles_status": roles.get("status"), "roles_message": roles.get("message"),
-            "top_roles": formatting.top_roles(roles), "screening": formatting.screening(roles)}
+    out = {"file": intake.name, "name": _clean((intake.parsed or {}).get("name")), "profile": formatting.profile_view(intake.profile or {}),
+           "experience": f"{total.get('years') or 0} years {total.get('months') or 0} months" if total else None,
+           "roles_status": roles.get("status"), "roles_message": roles.get("message"),
+           "top_roles": formatting.top_roles(roles), "screening": formatting.screening(roles)}
+    if intake.candidate_email and (intake.profile or {}).get("status") == "created":  # the recruiter said the candidate applied
+        out["candidate_email"] = notify.candidate_email_note(intake.candidate_email)
+    return out
 
 
 def view(intake) -> dict:

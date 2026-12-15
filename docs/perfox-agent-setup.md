@@ -229,6 +229,37 @@ when some of them are not active):
 It arrives as a new email, not a reply in the same thread (Perfox sets the subject). It is sent once per file; a refusal only means
 no email, and the page still shows the result. The audit log records `notify_email` as sent, failed or skipped, never the address.
 
+### Confirming to a candidate who applied (optional)
+
+When the recruiter says the candidate applied to us, our server emails the candidate once the profile is created: that the
+application was received, the profile is registered in Questlight, and the recruitment team will get in touch if a suitable
+opportunity is available. If the recruiter does not say so, the candidate is not contacted at all.
+
+How the recruiter says it:
+- **Email:** in their own words above the forwarded part (for example "this candidate applied"). The agent passes
+  `candidate_applied` to `process_resume` or `queue_resumes`.
+- **Web page:** tick "This candidate applied to us" under the attached file (shown only when the switch below is on). One file goes
+  through the agent (the page adds the sentence "The candidate applied to us directly."); several files go through the batch.
+- **Chat or WhatsApp:** in their message, the same way. If they say it only later, the agent calls `process_resume` once more for
+  the same file with `candidate_applied` true: nothing is processed twice. (Several resumes sent in one go must be flagged when
+  they are queued: a batch cannot be flagged afterwards.)
+
+The email is never sent for a candidate who is already in Questlight, for a resume with no valid email address, or for a profile
+that was not created. A fill-in form that creates the profile later sends it then. It is sent once per file; a failure only means
+no email (the result and the recruiter's summary say so). The audit log records `notify_candidate` as sent, failed or skipped, never
+the address.
+
+Settings (all optional; nothing is sent unless the first is `true`):
+1. `CANDIDATE_EMAIL_ENABLED=true`
+2. `CANDIDATE_EMAIL_AGENT_ID=<agent id>`: the Perfox agent that sends it (falls back to `PERFOX_AGENT_ID`). A reply from the
+   candidate lands in that agent, so a separate agent with no tools is safer than the resume agent.
+3. `CANDIDATE_EMAIL_ONLY_TO=a@x.com,@skill-mine.com`: while testing, only these addresses (or whole `@domain`s) can get it. Leave
+   empty to allow any address.
+
+It goes through the same `POST /api/v1/outbound` as the other emails, so it arrives with Perfox's fixed subject ("Your inquiry") and
+needs the agent to have an Email Sender. After changing the tools, click **Rediscover**; after changing the prompt, import
+`workflow_candidate_email.json` (or add the CANDIDATE APPLIED lines by hand).
+
 ### Several resumes in one email (bulk)
 
 Anyone who emails the inbox can send up to 20 resumes at once. The agent hands them all to `queue_resumes`; the app reads them one by

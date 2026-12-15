@@ -17,7 +17,8 @@ TOOL_GUIDE: list[GuideGroup] = [
         {"title": "Take in a resume", "tools": ["process_resume"], "writes": True,
          "does": "Drop or send a PDF or DOCX resume. I screen out files that aren't resumes, read it, create the "
                  "candidate's profile in Questlight, show the best matching roles with their status (Active, On Hold, Closed...) and add the "
-                 "candidate to the top 3 at the Screening stage.",
+                 "candidate to the top 3 at the Screening stage. If you tell me the candidate applied to us (or tick the box on this page), "
+                 "the candidate also gets a confirmation email once the profile is created.",
          "try": "Drop the file and press Enter"},
         {"title": "Several resumes in one email", "tools": ["queue_resumes", "batch_result"], "writes": True,
          "does": "Email up to 20 resumes at once. I read them one by one and answer in the same email thread with one "
