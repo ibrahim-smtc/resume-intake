@@ -522,7 +522,25 @@
       switch (r.outcome) {
         case "created": return ["Profile created" + who + (r.candidate ? " for " + r.candidate : "") + (r.top_role ? ". Top role: " + r.top_role : "")
           + (r.cand_mail === "sent" ? ". Candidate emailed." : r.cand_mail ? ". Candidate not emailed: " + (r.cand_mail_why || "unknown reason") + "." : ""), "ok"];
-        case "duplicate": return ["Already in Questlight" + who + ", nothing changed.", "ok"];
+        case "duplicate": {   // the candidate's code opens their profile in Questlight
+          const say = document.createDocumentFragment();
+          say.append("Already in Questlight");
+          if (r.candidate_id) {
+            say.append(" (");
+            if (/^https?:\/\//.test(r.profile_url || "")) {
+              const a = el("a", r.candidate_id);
+              a.href = r.profile_url;
+              a.target = "_blank";
+              a.rel = "noopener";
+              say.append(a);
+            } else {
+              say.append(r.candidate_id);
+            }
+            say.append(")");
+          }
+          say.append(". Please check the profile there.");
+          return [say, "ok"];
+        }
         case "not_created": return r.form_url
           ? ["Missing: " + ((r.missing || []).join(", ") || "some details") + ". Fill it in below.", "warn"]
           : ["Not created: " + (r.message || "details are missing"), "warn"];
@@ -593,7 +611,7 @@
           const shown = rows[n];
           if (!shown) return;
           const [say, colour] = outcomeOf(file);
-          shown.state.textContent = say;
+          shown.state.replaceChildren(say);   // a string, or (for a candidate already in Questlight) text with a link
           shown.state.className = "bstate " + colour;
           if (file.status !== "done") waiting++;
           if ((file.result || {}).outcome === "created") made++;
@@ -619,13 +637,25 @@
     }
 
     // A small, safe markdown reader for the agent's replies: paragraphs, bullet and numbered lists, tables, **bold**,
-    // `code`, headings. Everything is built with textContent, so nothing the agent writes can inject HTML.
+    // `code`, [text](https://link) links, headings. Everything is built with textContent, and a link only ever opens an
+    // http(s) address, so nothing the agent writes can inject HTML or script.
     function inline(parent, s) {
-      const re = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+      const re = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]\n]+\]\(https?:\/\/[^\s()]+\))/g;
       let last = 0, m;
       while ((m = re.exec(s))) {
         if (m.index > last) parent.appendChild(document.createTextNode(s.slice(last, m.index)));
-        parent.appendChild(m[0][0] === "`" ? el("code", m[0].slice(1, -1)) : el("strong", m[0].slice(2, -2)));
+        if (m[0][0] === "`") {
+          parent.appendChild(el("code", m[0].slice(1, -1)));
+        } else if (m[0][0] === "[") {
+          const cut = m[0].lastIndexOf("](");
+          const a = el("a", m[0].slice(1, cut));
+          a.href = m[0].slice(cut + 2, -1);
+          a.target = "_blank";
+          a.rel = "noopener";
+          parent.appendChild(a);
+        } else {
+          parent.appendChild(el("strong", m[0].slice(2, -2)));
+        }
         last = m.index + m[0].length;
       }
       if (last < s.length) parent.appendChild(document.createTextNode(s.slice(last)));

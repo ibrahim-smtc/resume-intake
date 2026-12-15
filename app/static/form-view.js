@@ -133,8 +133,20 @@
     const facts = el("ul", undefined, "ff-facts");
     if (res.name) facts.append(el("li", "Candidate: " + res.name));
     if (res.experience) facts.append(el("li", "Experience: " + res.experience));
-    if (p.candidate_id) facts.append(el("li", "Candidate ID: " + p.candidate_id));
-    if (!created) facts.append(el("li", "A profile with this email already exists, so nothing was changed."));
+    if (p.candidate_id) {
+      const id = el("li", "Candidate ID: ");
+      if (!created && /^https?:\/\//.test(p.profile_url || "")) {   // a candidate already in Questlight: the code opens their profile
+        const a = el("a", p.candidate_id);
+        a.href = p.profile_url;
+        a.target = "_blank";
+        a.rel = "noopener";
+        id.append(a);
+      } else {
+        id.append(p.candidate_id);
+      }
+      facts.append(id);
+    }
+    if (!created) facts.append(el("li", "This candidate is already in Questlight. Please check the profile there."));
     if (created && p.resume_attached === false) facts.append(el("li", "Created without the resume file: it can be uploaded in Questlight."));
     if ((p.adjusted || []).length) facts.append(el("li", "Filled in or shortened: " + p.adjusted.join("; ")));
     if (created && res.candidate_email) facts.append(el("li", res.candidate_email));

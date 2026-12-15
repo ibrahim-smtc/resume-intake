@@ -26,7 +26,7 @@ from pymongo import ASCENDING, ReturnDocument
 
 from app import settings
 from app.agent import downloads, intakes, notify
-from app.intake import matching
+from app.intake import matching, questlight
 from app.observability import audit
 
 MAX_TRIES = 2         # a file that was being read when the app stopped is read again once, then given up
@@ -386,6 +386,8 @@ def outcome(out: dict) -> dict:
     row = {"outcome": profile.get("status") or "failed", "candidate": (out.get("candidate") or {}).get("name") or existing.get("name"),
            "candidate_id": profile.get("candidate_id") or existing.get("code"),
            "missing": missing_words(out), "form_url": out.get("form_url"), "message": profile.get("message")}
+    if profile.get("profile_url"):  # a candidate already in Questlight: the page of their profile
+        row["profile_url"] = profile["profile_url"]
     if out.get("top_roles"):
         top = out["top_roles"][0]
         row["top_role"] = (f"{top.get('title')} ({round(top.get('score') or 0)}/100)"
@@ -446,7 +448,8 @@ def _line(n: int, row: dict, level: int = 0) -> str:
             else:
                 text += ". Candidate not emailed" + (f" ({_fit(r.get('cand_mail_why'), 70)})" if level == 0 and r.get("cand_mail_why") else "")
     elif kind == "duplicate":
-        text = "already in Questlight" + (f" ({r['candidate_id']})" if r.get("candidate_id") else "") + ", nothing changed"
+        ident = questlight.id_link(r.get("candidate_id"), r.get("profile_url"))  # the code is the link to the profile
+        text = "already in Questlight" + (f" (ID {ident})" if ident else "") + ". Please check the profile there"
     elif kind in ("not_created", "skipped") and r.get("form_url"):
         text = f"not created yet{missing}. Fill it in here: {r['form_url']}"
     elif kind in ("not_created", "skipped") and r.get("link_expired"):

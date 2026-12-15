@@ -4,7 +4,7 @@ import httpx
 
 from app import net, settings
 from app.emails import EMAIL_RE
-from app.intake import matching
+from app.intake import matching, questlight
 
 TIMEOUT_S = 8
 EMAIL_MAX = 2000  # Perfox's limit for an outbound opening message
@@ -27,7 +27,8 @@ def message_for(intake) -> str:
     code = profile.get("applicantId")
     code = f" ({code})" if code else ""
     if profile.get("status") == "duplicate":
-        head = f"{who}{code} is already in Questlight, so nothing was changed."
+        url = questlight.existing_url(profile)
+        head = f"{who}{code} is already in Questlight. Please check the profile" + (f":\n{url}" if url else ".")
     else:
         head = f"Profile created for {who}{code}."
     roles = intake.roles or {}
@@ -59,12 +60,13 @@ def email_for(intake) -> str:
     profile = intake.profile or {}
     resume = f" ({intake.name})" if getattr(intake, "name", "") else ""
     name, code = _name(intake), profile.get("applicantId")
+    shown_code = questlight.id_link(code, questlight.existing_url(profile))  # for a candidate already in Questlight the code links to the profile
     total = (intake.parsed or {}).get("total_experience") or {}
-    candidate = (["Candidate"] + ([f"- Name: {name}"] if name else []) + ([f"- Candidate ID: {code}"] if code else [])
+    candidate = (["Candidate"] + ([f"- Name: {name}"] if name else []) + ([f"- Candidate ID: {shown_code}"] if code else [])
                  + ([f"- Experience: {total.get('years') or 0} years {total.get('months') or 0} months"] if total else []))
     if profile.get("status") == "duplicate":
-        parts = [f"The form for the resume{resume} has been submitted. This candidate is already in Questlight, so nothing was "
-                 "created or changed."]
+        parts = [f"The form for the resume{resume} has been submitted. This candidate is already in Questlight, so no new profile was "
+                 "created. Please check the profile there."]
         if len(candidate) > 1:
             parts.append("\n".join(candidate[:3]))  # name and ID: the experience is what the resume says, not what Questlight has
     else:

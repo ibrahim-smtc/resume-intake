@@ -4,7 +4,7 @@ import json
 import os
 import re
 from datetime import date
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -296,6 +296,47 @@ def api_base() -> str:
     return os.getenv("QUESTLIGHT_BASE_URL", "https://dev-api.quest-light.com/api").rstrip("/")
 
 
+def ui_base() -> str:
+    """Where recruiters open Questlight in a browser, for the link to a candidate's profile. QUESTLIGHT_UI_URL when set (production:
+    https://questlight.skill-mine.com); else worked out from the API address when it is dev or UAT (dev-api.quest-light.com gives
+    dev.quest-light.com); else "", and then no link is made and the candidate's code is shown as plain text."""
+    given = os.getenv("QUESTLIGHT_UI_URL", "").strip().rstrip("/")
+    if given:
+        return given if given.lower().startswith(("http://", "https://")) and not re.search(r"[\s()<>\[\]]", given) else ""
+    parts = urlsplit(api_base())
+    label, _, rest = (parts.hostname or "").partition(".")
+    if parts.scheme in ("http", "https") and rest == "quest-light.com" and label.endswith("-api") and len(label) > 4:
+        return f"{parts.scheme}://{label[:-4]}.{rest}"
+    return ""
+
+
+_CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,40}$")
+
+
+def profile_url(code) -> str:
+    """The page of a candidate in Questlight's own web app (<ui>/profiles/CAN-151226-00013), or "" when there is no address to
+    build it from or the code is not a plain code."""
+    code = str(code or "").strip()
+    base = ui_base()
+    return f"{base}/profiles/{code}" if base and _CODE_RE.match(code) else ""
+
+
+def existing_url(profile) -> str:
+    """The link to give for a candidate who was already in Questlight (profile status "duplicate"): "" for any other profile, for one
+    that was deleted in Questlight (there is no page to open) and when the code is not known."""
+    profile = profile or {}
+    if profile.get("status") != "duplicate" or (profile.get("existing") or {}).get("deleted"):
+        return ""
+    return profile_url(profile.get("applicantId") or profile.get("candidate_id"))
+
+
+def id_link(code, url) -> str:
+    """The candidate's code as a markdown link ([CAN-151226-00013](https://...)), which Perfox's emails and chat turn into a
+    clickable link; just the code when there is no link, and "" when there is no code."""
+    code = str(code or "").strip()
+    return f"[{code}]({url})" if code and url else code
+
+
 def auth_headers():
     """Headers for Questlight's core API, or None when QUESTLIGHT_TOKEN isn't set."""
     token = os.getenv("QUESTLIGHT_TOKEN", "").strip()
@@ -493,7 +534,7 @@ async def _send_profile(headers: dict, parts: list) -> dict:
         except (ValueError, KeyError, AttributeError):
             return {"status": "created", "message": "profile created in Questlight (response had no ID)"}
     if code == 409:
-        return {"status": "duplicate", "message": "a profile with this email already exists in Questlight, nothing was changed"}
+        return {"status": "duplicate", "message": "a profile with this email already exists in Questlight, so no new profile was created"}
     if code == 401:
         return {"status": "failed", "message": "Questlight rejected the token (tokens last 10 days): get a new one and update QUESTLIGHT_TOKEN"}
     if code == 403:
