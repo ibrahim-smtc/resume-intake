@@ -261,6 +261,26 @@ has no email thread with the agent, so our server sets the subject itself: "Your
 `subject` field, email only; without it Perfox would use the first line of the message). After changing the tools, click **Rediscover**; after changing the prompt, import
 `workflow_candidate_email.json` (or add the CANDIDATE APPLIED lines by hand).
 
+### Recruiter or applicant (told apart by the sender's address)
+
+Perfox sends the address an email came from (`X-Sa-End-User-Email`, email channel only). The app reads its domain:
+
+- **Recruiter**: the domain is `skill-mine.com`, `skill-mine.co`, `skill-mine.co.in`, `skill-mine.in` or `scifi-sys.com`, or a
+  subdomain of one. Everything works as described in this guide.
+- **Applicant**: any other domain (a lookalike such as `skill-mine.com.evil.test` is an applicant). The resume is still read, the
+  profile created and the roles matched and screened, but the answer the agent gets is only `reply_text`: a thank-you, or what
+  the resume lacks with the fill-in link, or "send it again as a PDF or Word file". No job, score, candidate code or profile link
+  is ever in it, a candidate already in Questlight gets the same thank-you, and a job description from an applicant is not
+  taken in. The form page and the form-result email for an applicant say thank you only.
+  `queue_resumes` and the recruiter-only tools answer `reason: "applicant"` and do nothing; "candidate applied" is ignored.
+- No address (web chat, WhatsApp, or an email with no sender): nothing changes.
+
+The list is in code (`DEFAULT_RECRUITER_DOMAINS` in `app/settings.py`), so nothing has to be set. `RECRUITER_EMAIL_DOMAINS=a.com,b.com`
+replaces it. A recruiter who forwards from a personal address (Gmail and the like) is treated as an applicant.
+The email prompt tells the agent: when a result has `sender: "applicant"`, the whole reply is `reply_text`, word for word.
+Replies to applicants outside the company only arrive if the company's mail policy lets the agent's mailbox send to external
+domains. After deploying, click **Rediscover** and import `workflow_applicant_sender.json`.
+
 ### Several resumes in one email (bulk)
 
 Anyone who emails the inbox can send up to 20 resumes at once. The agent hands them all to `queue_resumes`; the app reads them one by

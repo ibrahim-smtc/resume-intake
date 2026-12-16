@@ -284,11 +284,12 @@ async def run_pipeline(run: audit.Run, name: str, ext: str, data: bytes, state: 
         warm_up.cancel()  # does nothing once it has finished
 
 
-async def process_file(name: str, data: bytes, channel: str = audit.CHANNEL, state: dict | None = None) -> dict:
+async def process_file(name: str, data: bytes, channel: str = audit.CHANNEL, state: dict | None = None, allow_jd: bool = True) -> dict:
     """Runs one file through the whole pipeline. Used by the upload page and by the Perfox agent's MCP tool.
     One file = one trace: every step runs in a span that records its time and, for LLM calls, tokens.
     state (optional): a dict this fills with the run, the resume text and the parsed JSON, so the agent's tools can go
-    on with the same file (supplying a missing detail, then creating the profile). It never leaves the server."""
+    on with the same file (supplying a missing detail, then creating the profile). It never leaves the server.
+    allow_jd=False: a job description is not taken in (no job is created); the file is answered as junk. Used for an applicant's email."""
     ext = Path(name).suffix.lower()
     run = audit.Run(name, data, channel)
     if state is not None:
@@ -302,6 +303,8 @@ async def process_file(name: str, data: bytes, channel: str = audit.CHANNEL, sta
                 root.fail(result["error"])
     finally:
         trace.save()
+    if result.get("decision") == "job_description" and not allow_jd:
+        result = {**result, "decision": "junk", "reason": "this file is a job description, not a resume"}
     if result.get("decision") == "job_description":  # a JD, not a resume: the JD intake takes it over, in the same run
         from app import job_pipeline
         if state is not None:

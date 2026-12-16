@@ -1,5 +1,6 @@
 """Shaping results for the agent: short, with decision flags and a few plain facts, never the full parsed resume."""
 from app import pipeline, settings
+from app.agent import notify
 from app.agent.intakes import Intake
 from app.intake import matching, questlight
 from app.observability import tracing
@@ -91,6 +92,14 @@ def for_agent(result: dict) -> dict:
         "inactive_notice": inactive_notice(roles), "screening": screening(roles), "trace_id": (result.get("trace") or {}).get("trace_id"),
         "timings_s": tracing.stage_seconds(result.get("trace")),
     }
+
+
+def for_applicant(out: dict) -> dict:
+    """What the agent is given when the email came from an applicant (a sender outside the company): only the reply to send. The
+    candidate, the roles, the screening, the candidate code and the profile link are left out, so nothing of them can end up in it."""
+    return {"ok": out.get("ok", True), "sender": "applicant", "file": out.get("file"), "decision": out.get("decision"),
+            "reply_text": notify.applicant_reply(out),
+            "next": "your whole reply is reply_text, word for word: this email is from an applicant, not a recruiter. Add nothing"}
 
 
 def status_of(intake: Intake) -> dict:

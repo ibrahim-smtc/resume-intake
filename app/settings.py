@@ -30,6 +30,14 @@ CANDIDATE_EMAIL_ENABLED = os.getenv("CANDIDATE_EMAIL_ENABLED", "false").strip().
 CANDIDATE_EMAIL_AGENT_ID = os.getenv("CANDIDATE_EMAIL_AGENT_ID", "").strip()
 CANDIDATE_EMAIL_ONLY_TO = [x.strip().lower() for x in os.getenv("CANDIDATE_EMAIL_ONLY_TO", "").split(",") if x.strip()]
 
+# Who emails the resume agent: an email from one of these domains (or a subdomain of one) is from a recruiter and gets the full
+# answer; an email from any other domain is from an applicant and gets only a short thank-you (app/agent/mcp_app.py, role_of).
+# RECRUITER_EMAIL_DOMAINS (comma separated) replaces the list; with nothing valid in it the list below is used.
+DEFAULT_RECRUITER_DOMAINS = ["skill-mine.com", "skill-mine.co", "skill-mine.co.in", "skill-mine.in", "scifi-sys.com"]
+RECRUITER_EMAIL_DOMAINS = ([d for d in (x.strip().lower().lstrip("@").removeprefix("*.").rstrip(".")
+                                        for x in os.getenv("RECRUITER_EMAIL_DOMAINS", "").split(",")) if d]
+                           or DEFAULT_RECRUITER_DOMAINS)
+
 # Questlight's matching service (its own semantic matching), started for each job created from a JD.
 # Dev for now (temporary); UAT: https://uat-api.quest-light.com/matching
 MATCHING_BASE_URL = os.getenv("MATCHING_BASE_URL", "https://dev-api.quest-light.com/matching")
