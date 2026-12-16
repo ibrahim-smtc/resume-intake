@@ -11,6 +11,8 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 
+from app import settings
+
 mcp = FastMCP(
     "questlight-resume-intake",
     instructions="Resume intake for Questlight recruiters: screen a resume, create the candidate profile in "
@@ -28,7 +30,23 @@ mcp = FastMCP(
 # fill-in form. They are never logged or stored beyond the file's 30 minutes.
 end_user_phone: contextvars.ContextVar = contextvars.ContextVar("end_user_phone", default="")
 end_user_email: contextvars.ContextVar = contextvars.ContextVar("end_user_email", default="")
+# Who is writing on email: "recruiter" (an address on one of the company's domains), "applicant" (any other address), or "" (not an
+# email, or no usable address: nothing changes then). The tools read it to decide how much an email reply may say.
+sender_role: contextvars.ContextVar = contextvars.ContextVar("sender_role", default="")
 _ADDRESS = re.compile(r"^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$")
+_HOST = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")
+
+
+def role_of(address: str) -> str:
+    """"recruiter" when the address is on one of settings.RECRUITER_EMAIL_DOMAINS (the domain itself or a subdomain of it, never a
+    lookalike such as skill-mine.com.evil.test), "applicant" for any other address, "" when there is no address."""
+    address = str(address or "").strip().lower()
+    domain = address.rpartition("@")[2].rstrip(".") if "@" in address else ""
+    if not domain:
+        return ""
+    if address.count("@") != 1 or not _HOST.match(domain):  # more than one @, or anything but a host name after it: never a recruiter
+        return "applicant"
+    return "recruiter" if any(domain == d or domain.endswith("." + d) for d in settings.RECRUITER_EMAIL_DOMAINS) else "applicant"
 
 
 def _sender_email(headers: Headers) -> str:
@@ -55,16 +73,21 @@ class _Endpoint:
         if "application/json" not in headers.get("accept", ""):
             scope = dict(scope, headers=[(k, v) for k, v in scope["headers"] if k != b"accept"]
                          + [(b"accept", b"application/json, text/event-stream")])
+        sender = _sender_email(headers)
+        role = role_of(sender)
         seen = sorted(k for k in headers.keys() if k.lower().startswith("x-sa-"))
-        if seen:  # names only, never values (except the channel, which says nothing about a person)
+        if seen:  # names only, never values (except the channel and the role, which say nothing about a person)
             channel = "".join(c for c in headers.get("x-sa-channel", "")[:20] if c.isalnum() or c in "_-")
-            print(f"[mcp] end-user headers from Perfox: {', '.join(seen)}" + (f" (channel {channel})" if channel else ""))
+            print(f"[mcp] end-user headers from Perfox: {', '.join(seen)}" + (f" (channel {channel})" if channel else "")
+                  + (f" (sender: {role})" if role else ""))
         phone = "".join(headers.get("x-sa-end-user-phone", "").split())
         marker = end_user_phone.set(phone if phone.lstrip("+").isdigit() else "")
-        marker_email = end_user_email.set(_sender_email(headers))
+        marker_email = end_user_email.set(sender)
+        marker_role = sender_role.set(role)
         try:
             await mcp.session_manager.handle_request(scope, receive, send)
         finally:
+            sender_role.reset(marker_role)
             end_user_email.reset(marker_email)
             end_user_phone.reset(marker)
 

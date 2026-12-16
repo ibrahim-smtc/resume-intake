@@ -140,6 +140,9 @@ def _errors(exc: ValidationError) -> dict:
 # ---------- what the page gets ----------
 
 def _result(intake) -> dict:
+    if intake.sender_role == "applicant":  # the person who sent their own resume opens this page: thank you, nothing from our side
+        return {"file": intake.name, "applicant": True, "message": notify.APPLICANT_THANKS,
+                "profile": {"status": (intake.profile or {}).get("status")}}
     roles = intake.roles or {}
     total = (intake.parsed or {}).get("total_experience") or {}
     out = {"file": intake.name, "name": _clean((intake.parsed or {}).get("name")), "profile": formatting.profile_view(intake.profile or {}),

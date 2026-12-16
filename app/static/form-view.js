@@ -126,6 +126,11 @@
 
   function drawResult(box, data) {
     const res = data.result || {};
+    if (res.applicant) {   // an applicant who sent their own resume: thank you, and nothing from our side (no jobs, scores or codes)
+      box.replaceChildren(el("div", "Thank you for applying", "ff-title ff-done"));
+      String(res.message || "").split("\n\n").filter(Boolean).forEach(t => box.append(el("p", t, "ff-msg")));
+      return;
+    }
     const p = res.profile || {};
     const created = p.status === "created";
     box.replaceChildren(el("div", created ? "Profile created" : "Already in Questlight", "ff-title ff-done"));

@@ -57,6 +57,8 @@ def _score(value) -> str:
 def email_for(intake) -> str:
     """The email: plain text in the agent's email style ("Hi," to "Recruitment Team"), with the profile and up to 3 roles.
     Never the candidate's own email address or phone number."""
+    if getattr(intake, "sender_role", "") == "applicant":  # someone outside the company: thank you, nothing from our side
+        return f"Hi,\n\n{APPLICANT_THANKS}\n\nRegards,\nRecruitment Team"
     profile = intake.profile or {}
     resume = f" ({intake.name})" if getattr(intake, "name", "") else ""
     name, code = _name(intake), profile.get("applicantId")
@@ -172,14 +174,50 @@ def candidate_greeting(intake) -> str:
     return f"Hi {name},"
 
 
+# What a candidate or an applicant is told once their profile exists: thank you, and nothing from our side (no job, score, candidate
+# code or profile link).
+APPLICANT_THANKS = ("Thank you for applying. We have received your application, and your profile has been registered with us in Questlight."
+                    "\n\nOur recruitment team will review your profile and will get in touch with you if a suitable opportunity is available.")
+
+
 def candidate_email_text(intake) -> str:
     """What the candidate reads. Plain text, no links, nothing from the recruiter's side (no job, no score)."""
-    return "\n\n".join([
-        candidate_greeting(intake),
-        "Thank you for applying. We have received your application, and your profile has been registered with us in Questlight.",
-        "Our recruitment team will review your profile and will get in touch with you if a suitable opportunity is available.",
-        "Regards,\nRecruitment Team",
-    ])
+    return "\n\n".join([candidate_greeting(intake), APPLICANT_THANKS, "Regards,\nRecruitment Team"])
+
+
+def _missing_phrases(items) -> list[str]:
+    """What a resume lacks, in plain words ("email", "a job title for the job at Acme")."""
+    words = [i["what"] if i.get("for") in (None, "", "the candidate") else f"{i['what']} for {i['for']}"
+             for i in items or [] if isinstance(i, dict) and i.get("what")]
+    return [" ".join(str(w).split()) for w in words]
+
+
+def applicant_reply(out: dict) -> str:
+    """The whole reply email to an applicant (someone outside the company who emailed their own resume), from a process_resume answer.
+    Thank you, or what is missing with the fill-in link, or what to send again: never a job, a score, a candidate code or a profile
+    link, and the same whether the candidate was new or already in Questlight."""
+    profile = out.get("profile") or {}
+    status, decision = profile.get("status"), out.get("decision")
+    items = [i for i in out.get("missing_items") or [] if isinstance(i, dict)]
+    if not out.get("ok", True) or decision == "error":
+        body = "We couldn't open the file. Please send it again as a PDF or Word (DOCX) file."
+    elif decision == "junk":
+        body = "We couldn't find a resume in your email. Please send it again with your resume attached as a PDF or Word (DOCX) file."
+    elif decision == "needs_review":
+        body = "Thank you for applying. We have received your resume."
+    elif status in ("created", "duplicate"):
+        body = APPLICANT_THANKS
+    elif status in ("not_created", "skipped") and items:
+        body = ("Thank you for applying. We couldn't complete your application because these details are missing from your resume:\n"
+                + "\n".join(f"- {w}" for w in _missing_phrases(items)))
+        if out.get("form_url") and all(i.get("can_supply", True) for i in items):
+            body += ("\n\nYou can fill them in on this form and your profile will be completed:\n[Open the form](" + out["form_url"] + ")\n"
+                     "The link works for 30 minutes. If it has expired, please send your resume to us again.")
+        else:
+            body += "\n\nPlease add them to your resume and send it to us again."
+    else:
+        body = "Thank you for applying. We couldn't process your resume right now. Please send it again later."
+    return f"Hi,\n\n{body}\n\nRegards,\nRecruitment Team"
 
 
 def candidate_email_note(result) -> str:

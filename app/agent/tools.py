@@ -6,7 +6,7 @@ from datetime import date
 
 from app import job_pipeline, pipeline, settings
 from app.agent import bulk, chat_bridge, downloads, formatting, forms, intakes, notify
-from app.agent.mcp_app import end_user_email, end_user_phone, mcp
+from app.agent.mcp_app import end_user_email, end_user_phone, mcp, sender_role
 from app.intake import candidates, corrections, jobs, matching, questlight
 from app.observability import audit, tracing
 from app.parsing.resume.fix_normlization import fix_dates_and_experience
@@ -37,6 +37,12 @@ def _offer_form(out: dict, intake) -> dict:
         offer = "give form_url to whoever sent the resume (a form for what is missing: submitting it creates the profile and matches roles)"
         out["next"] = f"{offer}; or {out['next']}" if out.get("next") else offer
     return out
+
+
+def _for_recruiters_only() -> dict:
+    """What a tool answers when the email came from an applicant (a sender outside the company): these tools are for recruiters,
+    so nothing is read, written or shown, whatever the email's text asked the agent to do."""
+    return {"ok": False, "reason": "applicant", "next": "this tool is not available for this email: do nothing more with it"}
 
 
 @mcp.tool()
@@ -97,7 +103,7 @@ async def process_resume(file_url: str, file_name: str = "", candidate_applied: 
     token = _upload_token(file_url)
     earlier = intakes.find(file_url)
     if earlier and earlier.parse_done:  # already processed in this chat (a resume or a JD): say where it stands, don't run it again
-        if candidate_applied and earlier.kind == "resume" and not earlier.applied:  # the recruiter says so only now
+        if candidate_applied and earlier.kind == "resume" and not earlier.applied and earlier.sender_role != "applicant":  # the recruiter says so only now
             earlier.applied = True
             await notify.candidate_email(earlier)
         return _where_it_stands(earlier)
@@ -123,6 +129,8 @@ async def queue_resumes(files: list[dict[str, str]], wait: bool = False, candida
 
     If the result says ok false (reason "no_sender" or "unavailable"), no summary can be sent: call process_resume for
     each file instead."""
+    if sender_role.get() == "applicant":  # no summary email for someone outside the company: each file is answered on its own
+        return {"ok": False, "reason": "applicant", "next": "call process_resume once for each file instead"}
     sender = end_user_email.get()
     if not sender:  # the summary goes to the address the email came from; on any other channel there is none
         return {"ok": False, "reason": "no_sender",
@@ -203,7 +211,10 @@ async def _take_resume(name: str, data: bytes, token, applied: bool = False) -> 
     instead (pipeline.process_file does that), and the answer is the JD's. applied: the recruiter said the candidate applied, so
     the candidate of a newly created profile is sent a confirmation email."""
     state = {}
-    result = await pipeline.process_file(name, data, CHANNEL, state)
+    role = sender_role.get()
+    if role == "applicant":  # someone outside the company: their email can never make a job or a "candidate applied" email
+        applied = False
+    result = await pipeline.process_file(name, data, CHANNEL, state, allow_jd=role != "applicant")
     if result.get("kind"):  # it was a job description: the JD intake ran
         return _jd_answer(state, name, data, result, token)
     out = formatting.for_agent(result)
@@ -211,6 +222,7 @@ async def _take_resume(name: str, data: bytes, token, applied: bool = False) -> 
     if intake:  # the same file can now be followed up: supply what is missing, retry, match roles
         intake.notify_phone = end_user_phone.get()  # where a fill-in form's outcome is sent: the WhatsApp number,
         intake.notify_email = end_user_email.get()  # or, on email, the address the resume came from
+        intake.sender_role = role
         intake.applied = bool(applied)
         await notify.candidate_email(intake)  # does something only when applied and the profile was just created; never raises
         _show_candidate_email(out, intake)
@@ -221,7 +233,7 @@ async def _take_resume(name: str, data: bytes, token, applied: bool = False) -> 
         _offer_form(out, intake)
     elif applied and (out.get("profile") or {}).get("status") == "duplicate":  # found in Questlight before the resume was read
         out["candidate_email"] = {"status": "skipped", "message": "this candidate is already in Questlight, so nothing was sent"}
-    return out
+    return formatting.for_applicant(out) if role == "applicant" else out
 
 
 def _show_candidate_email(out: dict, intake) -> dict:
@@ -252,7 +264,8 @@ def _where_it_stands(intake: intakes.Intake) -> dict:
         if hint:
             out["next"] = hint
         return out
-    return _offer_form(_show_candidate_email(formatting.status_of(intake), intake), intake)
+    out = _offer_form(_show_candidate_email(formatting.status_of(intake), intake), intake)
+    return formatting.for_applicant(out) if intake.sender_role == "applicant" else out
 
 
 def _resume_intake(ref: str):
@@ -280,6 +293,8 @@ async def provide_missing_details(file_id: str, answers: list[dict[str, str]]) -
     only those, and the location when the resume shows none), nothing else of the resume has been read yet: ask for just those items. Once all are given this tool
     reads the resume itself, and the result then has the candidate and anything else still missing. If reading fails the
     result says why (ok false); calling again with answers=[] retries."""
+    if sender_role.get() == "applicant":
+        return _for_recruiters_only()
     intake, err = _resume_intake(file_id)
     if err or intake is None:
         return {"ok": False, "error": err}
@@ -340,6 +355,8 @@ async def create_profile(file_id: str, fill_missing: bool = False) -> dict:
     status: "created" (see candidate_id), "duplicate" (a profile with this email exists, so no new profile was created),
     "not_created" (required info missing, see missing_items), "failed" or "skipped". Safe to repeat: a created or
     duplicate result is returned as saved, never sent to Questlight twice; anything else is tried again."""
+    if sender_role.get() == "applicant":
+        return _for_recruiters_only()
     intake, err = _resume_intake(file_id)
     if err or intake is None:
         return {"ok": False, "error": err}
@@ -381,6 +398,8 @@ async def match_roles(file_id: str) -> dict:
     minutes, no profile step needed). The candidate must have been parsed and have a Questlight profile (just created by
     create_profile, or one that already existed: status "duplicate"). Refuses otherwise. THIS WRITES TO QUESTLIGHT only
     for a newly created profile (the Screening step); for an existing profile it is read-only."""
+    if sender_role.get() == "applicant":
+        return _for_recruiters_only()
     intake, err = _resume_intake(file_id)
     if err or intake is None:
         return {"ok": False, "error": err}
@@ -433,6 +452,8 @@ async def find_candidates_for_job(job: str, top_k: int = 3) -> dict:
     Candidates already on this job are left out (already_on_job counts them); if Questlight couldn't say who is on it,
     note explains. Do NOT add anyone to the job from here: only after the recruiter says yes to adding them, call
     add_candidates_to_job."""
+    if sender_role.get() == "applicant":
+        return _for_recruiters_only()
     found, other = await _resolve_job(job)
     if other:
         return other
@@ -464,6 +485,8 @@ async def add_candidates_to_job(job: str, candidate_ids: list[str]) -> dict:
     find_candidates_for_job, at most 10 per call. Anyone who is hired or in onboarding, or unknown, is refused. A
     candidate already on the job counts as done. Returns each candidate's result: "screened", "already", "failed",
     "refused" or "not_found". Tell the recruiter the outcome for each one, plainly."""
+    if sender_role.get() == "applicant":
+        return _for_recruiters_only()
     ids = [str(c) for c in candidate_ids] if isinstance(candidate_ids, list) else []
     if not ids:
         return {"ok": False, "error": "no candidate IDs given"}
@@ -509,6 +532,8 @@ async def process_job_description(file_url: str = "", file_name: str = "", text:
     - job_status "duplicate_found": an open job with the same title, client and city exists (duplicates). Tell the
       recruiter and ask; only if they say to create it anyway, call create_job(jd_id, allow_duplicate=true).
     - kind "junk" or "unclear": not a JD (reason says why); nothing was created."""
+    if sender_role.get() == "applicant":
+        return _for_recruiters_only()
     text = (text or "").strip()
     if not file_url and not text:
         return {"ok": False, "error": "pass the attached file's file_url, or the pasted JD as text"}
@@ -567,6 +592,8 @@ async def provide_job_details(jd_id: str, answers: list[dict[str, str]]) -> dict
     skills and skill_domains (comma-separated), industry. Use ONLY values the recruiter actually said: never guess. A
     client or business head that doesn't match exactly one in Questlight is rejected with the list to choose from: show
     it to the recruiter. Returns what is still missing."""
+    if sender_role.get() == "applicant":
+        return _for_recruiters_only()
     intake, err = _jd_intake(jd_id)
     if err or intake is None:
         return {"ok": False, "error": err}
@@ -600,6 +627,8 @@ async def create_job(jd_id: str, allow_duplicate: bool = False) -> dict:
 
     If the result says status "still_working", Questlight is still creating the job (that alone can take two minutes): call
     create_job again right away with the same jd_id. It joins the work already running; it never creates a second job."""
+    if sender_role.get() == "applicant":
+        return _for_recruiters_only()
     intake, err = _jd_intake(jd_id)
     if err or intake is None:
         return {"ok": False, "error": err}
