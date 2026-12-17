@@ -140,7 +140,7 @@
     if (res.experience) facts.append(el("li", "Experience: " + res.experience));
     if (p.candidate_id) {
       const id = el("li", "Candidate ID: ");
-      if (!created && /^https?:\/\//.test(p.profile_url || "")) {   // a candidate already in Questlight: the code opens their profile
+      if (/^https?:\/\//.test(p.profile_url || "")) {   // the code opens the profile in Questlight (new or already there)
         const a = el("a", p.candidate_id);
         a.href = p.profile_url;
         a.target = "_blank";

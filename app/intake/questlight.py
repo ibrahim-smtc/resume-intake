@@ -321,11 +321,12 @@ def profile_url(code) -> str:
     return f"{base}/profiles/{code}" if base and _CODE_RE.match(code) else ""
 
 
-def existing_url(profile) -> str:
-    """The link to give for a candidate who was already in Questlight (profile status "duplicate"): "" for any other profile, for one
-    that was deleted in Questlight (there is no page to open) and when the code is not known."""
+def link_for(profile) -> str:
+    """The link to give for a candidate's code: for a profile just created and for a candidate who was already in Questlight
+    (profile status "created" or "duplicate"). "" for any other profile, for one that was deleted in Questlight (there is no page
+    to open) and when the code is not known."""
     profile = profile or {}
-    if profile.get("status") != "duplicate" or (profile.get("existing") or {}).get("deleted"):
+    if profile.get("status") not in ("created", "duplicate") or (profile.get("existing") or {}).get("deleted"):
         return ""
     return profile_url(profile.get("applicantId") or profile.get("candidate_id"))
 

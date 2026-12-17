@@ -81,7 +81,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 | Setting | Why |
 |---|---|
 | `QUESTLIGHT_BASE_URL`, `MATCHING_BASE_URL` | Both default to dev (`dev-api.quest-light.com`) for now. UAT (`uat-api.quest-light.com`) is the other option: set both to it to switch back. `QUESTLIGHT_TOKEN` must be one issued for the same environment |
-| `QUESTLIGHT_UI_URL` | Where recruiters open Questlight in a browser (`https://questlight.skill-mine.com` for production). Used for the link on the ID of a candidate who is already in Questlight (`<it>/profiles/CAN-151226-00013`). Optional on dev and UAT: it is worked out from `QUESTLIGHT_BASE_URL` (`dev-api.quest-light.com` gives `dev.quest-light.com`). Set it on production, where it cannot be worked out; without it the ID is shown without a link |
+| `QUESTLIGHT_UI_URL` | Where recruiters open Questlight in a browser (`https://questlight.skill-mine.com` for production). Used for the link on every candidate ID, for a profile just created and for a candidate who is already in Questlight (`<it>/profiles/CAN-151226-00013`). Optional on dev and UAT: it is worked out from `QUESTLIGHT_BASE_URL` (`dev-api.quest-light.com` gives `dev.quest-light.com`). Set it on production, where it cannot be worked out; without it the ID is shown without a link |
 | `QUESTLIGHT_TOKEN` | Valid for 10 days. Ask the Questlight team for a service account or API key; until then it must be renewed and the app restarted |
 | `PUBLIC_BASE_URL` | The address people reach the app at, e.g. `https://intake.example.com`. Without this the fill-in form links sent on WhatsApp or by email are `/fill/<token>` with no host and do not open on a phone |
 | `MCP_TOKEN` | Bearer token required on `POST /mcp` (register the same value in the Perfox integration) |

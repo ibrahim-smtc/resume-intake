@@ -380,7 +380,7 @@ def outcome(out: dict) -> dict:
     row = {"outcome": profile.get("status") or "failed", "candidate": (out.get("candidate") or {}).get("name") or existing.get("name"),
            "candidate_id": profile.get("candidate_id") or existing.get("code"),
            "missing": missing_words(out), "form_url": out.get("form_url"), "message": profile.get("message")}
-    if profile.get("profile_url"):  # a candidate already in Questlight: the page of their profile
+    if profile.get("profile_url"):  # a profile just created or already there: its page in Questlight
         row["profile_url"] = profile["profile_url"]
     if out.get("top_roles"):
         top = out["top_roles"][0]
@@ -433,7 +433,8 @@ def _line(n: int, row: dict, level: int = 0) -> str:
     kind = r.get("outcome")
     missing = "" if level >= 2 else f", missing: {_missing_list(r.get('missing') or [], None if level == 0 else MISSING_MAX)}"
     if kind == "created":
-        text = f"profile created (ID {r.get('candidate_id') or '?'})"
+        ident = questlight.id_link(r.get("candidate_id"), r.get("profile_url")) or "?"  # the code is the link to the profile
+        text = f"profile created (ID {ident})"
         if level == 0 and r.get("top_role"):
             text += f". Top role: {r['top_role']}"
         if r.get("cand_mail") and level < 2:
