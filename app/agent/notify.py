@@ -58,7 +58,7 @@ def email_for(intake) -> str:
     """The email: plain text in the agent's email style ("Hi," to "Recruitment Team"), with the profile and up to 3 roles.
     Never the candidate's own email address or phone number."""
     if getattr(intake, "sender_role", "") == "applicant":  # someone outside the company: thank you, nothing from our side
-        return f"Hi,\n\n{APPLICANT_THANKS}\n\nRegards,\nRecruitment Team"
+        return thanks_for_intake(intake)
     profile = intake.profile or {}
     resume = f" ({intake.name})" if getattr(intake, "name", "") else ""
     name, code = _name(intake), profile.get("applicantId")
@@ -164,10 +164,10 @@ async def _email(intake, address: str) -> dict:
 # never when the email came from an outside sender (they are thanked in the reply itself), and never to an address outside
 # CANDIDATE_EMAIL_ONLY_TO when that is set.
 
-def candidate_greeting(intake) -> str:
+def greeting_for(name) -> str:
     """"Dear Ravi Kumar,", or "Dear Candidate," when the name is missing or is not a plain name (letters, spaces, dots, apostrophes,
     hyphens): the name comes from the resume, so nothing else is allowed into an email that goes out from the company's address."""
-    name = _name(intake)
+    name = " ".join(str(name or "").split())
     if not name or len(name) > 80 or not all(ch.isalpha() or ch in " .'’-" for ch in name):
         return "Dear Candidate,"
     if name.isupper() or name.islower():  # "RAVI KUMAR" or "ravi kumar": written as a name
@@ -175,10 +175,8 @@ def candidate_greeting(intake) -> str:
     return f"Dear {name},"
 
 
-# What a candidate or an applicant is told once their profile exists: thank you, and nothing from our side (no job, score, candidate
-# code or profile link).
-APPLICANT_THANKS = ("Thank you for applying. We have received your application, and your profile has been registered with us in Questlight."
-                    "\n\nOur recruitment team will review your profile and will get in touch with you if a suitable opportunity is available.")
+def candidate_greeting(intake) -> str:
+    return greeting_for(_name(intake))
 
 
 # The wording HR approved for the candidate's confirmation (email and WhatsApp): nothing is added to it, not even a sign-off.
@@ -191,9 +189,20 @@ CANDIDATE_THANKS = (
     "\n\nWe appreciate your interest in being a part of Skillmine.")
 
 
+def thanks_for(name) -> str:
+    """HR's thank-you with its greeting: what the candidate reads, and what an outside sender (an applicant) is told once their profile
+    exists. Plain text, no link, nothing from the recruiter's side (no job, score or candidate code), the same for a new profile and for
+    a candidate who was already in Questlight."""
+    return greeting_for(name) + "\n\n" + CANDIDATE_THANKS
+
+
 def candidate_email_text(intake) -> str:
-    """What the candidate reads. Plain text, no links, nothing from the recruiter's side (no job, no score)."""
-    return "\n\n".join([candidate_greeting(intake), CANDIDATE_THANKS])
+    return thanks_for(_name(intake))
+
+
+def thanks_for_intake(intake) -> str:
+    """The same for an applicant: a candidate already in Questlight may not even have been read, so Questlight's name for them is used."""
+    return thanks_for(_name(intake) or ((intake.profile or {}).get("existing") or {}).get("name"))
 
 
 def _missing_phrases(items) -> list[str]:
@@ -216,8 +225,8 @@ def applicant_reply(out: dict) -> str:
         body = "We couldn't find a resume in your email. Please send it again with your resume attached as a PDF or Word (DOCX) file."
     elif decision == "needs_review":
         body = "Thank you for applying. We have received your resume."
-    elif status in ("created", "duplicate"):
-        body = APPLICANT_THANKS
+    elif status in ("created", "duplicate"):  # HR's wording as it is: its own greeting, no "Hi," and no sign-off
+        return thanks_for((out.get("candidate") or {}).get("name") or (profile.get("existing") or {}).get("name"))
     elif status in ("not_created", "skipped") and items:
         body = ("Thank you for applying. We couldn't complete your application because these details are missing from your resume:\n"
                 + "\n".join(f"- {w}" for w in _missing_phrases(items)))
