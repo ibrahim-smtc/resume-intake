@@ -78,7 +78,8 @@ async def process_resume(file_url: str, file_name: str = "") -> dict:
     - decision: "accepted" (a resume), "junk" (not a resume, discarded), "needs_review" (unclear, a person must look),
       or "error" (see error).
     - candidate: name, contact details, experience, skills, as read from the resume.
-    - profile_created / profile.status: "created" (new profile, see candidate_id), "duplicate" (a profile with this
+    - profile_created / profile.status: "created" (new profile: write the ID as profile.candidate_id_link, a link to the
+      new profile, the plain ID when there is none), "duplicate" (a profile with this
       email already exists, so no new profile was created: the check runs first, so the resume is often not even read and
       there is no candidate summary. Say the candidate is already in Questlight and ask the recruiter to check the profile
       there, writing the ID as profile.candidate_id_link (a link to the profile; the plain ID when there is none);
@@ -341,7 +342,7 @@ async def create_profile(file_id: str, fill_missing: bool = False) -> dict:
     have been parsed. Refuses (nothing is written) when a required detail is missing: ask the recruiter for it and
     store the answer with provide_missing_details first. Only when the recruiter says to go ahead without it, pass
     fill_missing=true: the missing job titles, company names, degrees or institutions are saved as "Not specified".
-    status: "created" (see candidate_id), "duplicate" (a profile with this email exists, so no new profile was created),
+    status: "created" (see candidate_id_link), "duplicate" (a profile with this email exists, so no new profile was created),
     "not_created" (required info missing, see missing_items), "failed" or "skipped". Safe to repeat: a created or
     duplicate result is returned as saved, never sent to Questlight twice; anything else is tried again."""
     if sender_role.get() == "applicant":

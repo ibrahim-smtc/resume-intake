@@ -497,30 +497,32 @@
     }
 
     // ---- several resumes at once: POST /api/bulk queues them, then GET /api/bulk/<id> is asked until each one is done ----
+    function idNode(r) {   // the candidate's code, as a link that opens their profile in Questlight when there is one
+      if (!/^https?:\/\//.test(r.profile_url || "")) return r.candidate_id;
+      const a = el("a", r.candidate_id);
+      a.href = r.profile_url;
+      a.target = "_blank";
+      a.rel = "noopener";
+      return a;
+    }
+
     function outcomeOf(row) {   // [what to say, colour] for one file
       const r = row.result || {};
       if (row.status === "downloading" || row.status === "queued") return ["Waiting for its turn…", ""];
       if (row.status === "running") return ["Reading it…", ""];
-      const who = r.candidate_id ? " (" + r.candidate_id + ")" : "";
       switch (r.outcome) {
-        case "created": return ["Profile created" + who + (r.candidate ? " for " + r.candidate : "") + (r.top_role ? ". Top role: " + r.top_role : "")
-          + (r.cand_mail === "sent" ? ". Candidate emailed." : r.cand_mail ? ". Candidate not emailed: " + (r.cand_mail_why || "unknown reason") + "." : ""), "ok"];
+        case "created": {   // the candidate's code opens the new profile in Questlight
+          const say = document.createDocumentFragment();
+          say.append("Profile created");
+          if (r.candidate_id) say.append(" (", idNode(r), ")");
+          say.append((r.candidate ? " for " + r.candidate : "") + (r.top_role ? ". Top role: " + r.top_role : "")
+            + (r.cand_mail === "sent" ? ". Candidate emailed." : r.cand_mail ? ". Candidate not emailed: " + (r.cand_mail_why || "unknown reason") + "." : ""));
+          return [say, "ok"];
+        }
         case "duplicate": {   // the candidate's code opens their profile in Questlight
           const say = document.createDocumentFragment();
           say.append("Already in Questlight");
-          if (r.candidate_id) {
-            say.append(" (");
-            if (/^https?:\/\//.test(r.profile_url || "")) {
-              const a = el("a", r.candidate_id);
-              a.href = r.profile_url;
-              a.target = "_blank";
-              a.rel = "noopener";
-              say.append(a);
-            } else {
-              say.append(r.candidate_id);
-            }
-            say.append(")");
-          }
+          if (r.candidate_id) say.append(" (", idNode(r), ")");
           say.append(". Please check the profile there.");
           return [say, "ok"];
         }
@@ -593,7 +595,7 @@
           const shown = rows[n];
           if (!shown) return;
           const [say, colour] = outcomeOf(file);
-          shown.state.replaceChildren(say);   // a string, or (for a candidate already in Questlight) text with a link
+          shown.state.replaceChildren(say);   // a string, or text with the candidate's code as a link
           shown.state.className = "bstate " + colour;
           if (file.status !== "done") waiting++;
           if ((file.result || {}).outcome === "created") made++;

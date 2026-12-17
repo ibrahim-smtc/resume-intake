@@ -49,7 +49,7 @@ def profile_view(profile: dict) -> dict:
             "candidate_id": profile.get("applicantId"), "resume_attached": profile.get("resume_attached"),
             "adjusted": profile.get("adjusted") or [],
             **({"existing": profile["existing"]} if profile.get("existing") else {})}
-    url = questlight.existing_url(profile)  # a candidate already in Questlight: where to open the profile
+    url = questlight.link_for(profile)  # a profile just created or already there: where to open it
     if url:
         view["profile_url"] = url
         view["candidate_id_link"] = questlight.id_link(view["candidate_id"], url)

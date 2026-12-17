@@ -26,11 +26,11 @@ def message_for(intake) -> str:
     who = f"*{name}*" if name else "The candidate"
     code = profile.get("applicantId")
     code = f" ({code})" if code else ""
+    url = questlight.link_for(profile)  # the profile's page, on its own line so WhatsApp makes it clickable
     if profile.get("status") == "duplicate":
-        url = questlight.existing_url(profile)
         head = f"{who}{code} is already in Questlight. Please check the profile" + (f":\n{url}" if url else ".")
     else:
-        head = f"Profile created for {who}{code}."
+        head = f"Profile created for {who}{code}." + (f"\nProfile: {url}" if url else "")
     roles = intake.roles or {}
     matches = [m for m in roles.get("matches") or [] if (m.get("screening") or {}).get("status") in ("screened", "already")]
     if profile.get("status") != "created":
@@ -62,7 +62,7 @@ def email_for(intake) -> str:
     profile = intake.profile or {}
     resume = f" ({intake.name})" if getattr(intake, "name", "") else ""
     name, code = _name(intake), profile.get("applicantId")
-    shown_code = questlight.id_link(code, questlight.existing_url(profile))  # for a candidate already in Questlight the code links to the profile
+    shown_code = questlight.id_link(code, questlight.link_for(profile))  # the code links to the profile in Questlight
     total = (intake.parsed or {}).get("total_experience") or {}
     candidate = (["Candidate"] + ([f"- Name: {name}"] if name else []) + ([f"- Candidate ID: {shown_code}"] if code else [])
                  + ([f"- Experience: {total.get('years') or 0} years {total.get('months') or 0} months"] if total else []))
