@@ -37,7 +37,6 @@ class Intake:
         self.notify_phone = ""  # the recruiter's WhatsApp number Perfox forwarded with the call (app/agent/notify.py); never logged
         self.notify_email = ""  # on email: the address the resume came from (app/agent/mcp_app.py); never logged
         self.notified = False   # the outcome of a fill-in form has been sent (to that number or that address)
-        self.applied = False    # the recruiter said this candidate applied to us directly: only then is the candidate emailed
         self.sender_role = ""   # on email: "recruiter" or "applicant" (see mcp_app.role_of); an applicant is only ever told thank you
         self.candidate_email = None  # how emailing the candidate went: {"status": sent | skipped | failed | sending, "message"}, or None
         self.form_token = None  # the token of this file's fill-in form link, once one was handed out (app/agent/forms.py)

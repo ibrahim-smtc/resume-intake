@@ -160,9 +160,6 @@
     .chip { display: none; align-items: center; gap: 14px; margin: 2px 4px 10px 56px; padding: 8px 8px 8px 8px; width: fit-content; max-width: calc(100% - 64px);
       background: #f3f5f8; border: 1px solid #e3e8ee; border-radius: 14px; font-size: 15px; }
     .chip.on { display: flex; }
-    .applied { display: none; align-items: center; gap: 8px; margin: 0 4px 10px 56px; font-size: 14px; color: #52606f; cursor: pointer; width: fit-content; }
-    .applied.on { display: flex; }
-    .applied input { width: 16px; height: 16px; margin: 0; cursor: pointer; }
     .chip #chip-name { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
     .filelist { display: flex; flex-direction: column; gap: 8px; }
     .batch-head { font-weight: 500; }
@@ -226,7 +223,6 @@
     html[data-theme="dark"] .box, html[data-theme="dark"] .frame.chatting .box { border-top-color: rgba(255, 255, 255, .12); }
     html[data-theme="dark"] .chip { background: rgba(255, 255, 255, .1); border-color: rgba(255, 255, 255, .16); }
     html[data-theme="dark"] .chip button { color: #b6c4d6; }
-    html[data-theme="dark"] .applied { color: #b6c4d6; }
     html[data-theme="dark"] .chip button:hover { background: rgba(255, 255, 255, .15); }
     html[data-theme="dark"] #plus { background: rgba(255, 255, 255, .12); color: #eaf1fa; }
     html[data-theme="dark"] #plus:hover { background: rgba(255, 255, 255, .2); }
@@ -302,7 +298,6 @@
       <form class="box" id="form" autocomplete="off">
         <div class="chip" id="chip"><span id="chip-name"></span><button type="button" id="chip-x" aria-label="Remove the attached file">
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button></div>
-        <label class="applied" id="applied-row"><input type="checkbox" id="applied"><span id="applied-text"></span></label>
         <div class="row">
           <input id="picker" type="file" accept=".pdf,.docx,.txt,.doc" multiple hidden>
           <button class="round" id="plus" type="button" aria-label="Attach resumes (PDF or DOCX), one or several" title="Attach resumes (PDF or DOCX), one or several">
@@ -332,20 +327,14 @@
     const text = document.getElementById("text");
     const chip = document.getElementById("chip");
     const chipName = document.getElementById("chip-name");
-    const appliedRow = document.getElementById("applied-row");
-    const appliedBox = document.getElementById("applied");
-    const appliedText = document.getElementById("applied-text");
-    const APPLIED_SENTENCE = "The candidate applied to us directly.";   // what the agent reads as "send the candidate a confirmation"
     let maxMb = 5;         // the server's upload limit, read from /api/config (4 or 5)
     let maxFiles = 20;     // the most files taken at once, read from /api/config
     let attached = [];     // the files waiting to be sent: one goes through the chat, several go through the batch queue
     let busy = false;      // the parser takes one file at a time, so one upload at a time
     let agentMode = false; // true when the server has a Perfox webhook: the text box then talks to the agent
-    let candidateMail = false; // true when the server is set to email candidates who applied (CANDIDATE_EMAIL_ENABLED)
     const sessionId = (window.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)).replace(/-/g, "");
     fetch("/api/config").then(r => r.json()).then(c => {
       agentMode = !!c.agent;
-      candidateMail = !!c.candidate_email;
       renderChip();
       if (c.max_mb) { maxMb = c.max_mb; document.getElementById("max-mb").textContent = maxMb; }
       if (c.max_files) maxFiles = c.max_files;
@@ -392,11 +381,6 @@
       const shown = attached.slice(0, 3).map(fileItem);
       if (attached.length > 3) shown.push(el("span", "and " + (attached.length - 3) + " more", "fname"));
       chipName.replaceChildren(...shown);
-      // "The candidate applied": only when the server can email them, and only where the choice reaches it (a single file goes through the agent)
-      appliedRow.classList.toggle("on", candidateMail && attached.length > 0 && (agentMode || attached.length > 1));
-      appliedText.textContent = attached.length > 1 ? "These candidates applied to us. Email each one a confirmation."
-        : "This candidate applied to us. Email them a confirmation.";
-      if (!attached.length) appliedBox.checked = false;
       text.placeholder = attached.length > 1 ? "Press Enter to send all " + attached.length
         : attached.length ? "Press Enter to send" : "Type a message, or click + to attach a resume";
     }
@@ -422,10 +406,9 @@
       startChat();
       if (words) addUser(words);
       text.value = ""; text.style.height = "auto";
-      const applied = appliedRow.classList.contains("on") && appliedBox.checked;   // ticked for THIS send only
       const files = attached; attached = []; renderChip();
-      if (files.length > 1) batch(files, applied);   // several resumes: one at a time, in the background (app/agent/bulk.py)
-      else if (agentMode) chat(words, files[0] || null, applied);
+      if (files.length > 1) batch(files);   // several resumes: one at a time, in the background (app/agent/bulk.py)
+      else if (agentMode) chat(words, files[0] || null);
       else if (files[0]) run(files[0]);
       else addBot(el("div", "For now I can only take in resumes: click + to attach a PDF or DOCX."));
     });
@@ -482,7 +465,7 @@
     }
 
     // ---- through the Perfox agent: the message (and the resume, which stays on our server) go to /api/chat ----
-    async function chat(words, file, applied) {
+    async function chat(words, file) {
       if (file) addUser(fileItem(file));
       const working = el("div", undefined, "working");
       working.append(el("div", undefined, "spin"), el("span", file ? "The agent is reading the resume… this can take up to a minute" : "Thinking…"));
@@ -493,7 +476,7 @@
       try {
         const body = new FormData();
         body.append("session_id", sessionId);
-        body.append("message", applied ? (words ? words + " " : "") + APPLIED_SENTENCE : words);
+        body.append("message", words);
         if (file) body.append("file", file);
         const got = await Poll.submit("/api/chat", { method: "POST", body }, job => "/api/chat/" + encodeURIComponent(job));
         r = got.data || {};
@@ -554,7 +537,7 @@
       }
     }
 
-    async function batch(files, applied) {
+    async function batch(files) {
       const sent = el("div", undefined, "filelist");
       files.forEach(f => sent.appendChild(fileItem(f)));
       addUser(sent);
@@ -579,7 +562,6 @@
       try {
         const body = new FormData();
         files.forEach(f => body.append("files", f));
-        if (applied) body.append("applied", "true");
         const resp = await fetch("/api/bulk", { method: "POST", body });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error(data.detail || "HTTP " + resp.status);

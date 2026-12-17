@@ -35,7 +35,7 @@ def message_for(intake) -> str:
     matches = [m for m in roles.get("matches") or [] if (m.get("screening") or {}).get("status") in ("screened", "already")]
     if profile.get("status") != "created":
         return head
-    mailed = candidate_email_note(getattr(intake, "candidate_email", None))  # only when the recruiter said the candidate applied
+    mailed = candidate_email_note(getattr(intake, "candidate_email", None))
     if mailed:
         head += "\n" + mailed
     if matches:
@@ -90,7 +90,7 @@ def email_for(intake) -> str:
                 parts.append(notice)
         elif roles.get("status") == "no_strong_match":
             parts.append("No role is a strong match (none scored 40 or more).")
-        mailed = candidate_email_note(getattr(intake, "candidate_email", None))  # only when the recruiter said the candidate applied
+        mailed = candidate_email_note(getattr(intake, "candidate_email", None))
         if mailed:
             parts.append(mailed)
     text = "Hi,\n\n" + "\n\n".join(parts) + "\n\nRegards,\nRecruitment Team"
@@ -159,8 +159,9 @@ async def _email(intake, address: str) -> dict:
 
 
 # ---------- the candidate's own confirmation email ----------
-# Sent only when the recruiter said the candidate applied to us directly (intake.applied), the profile has just been created, and
-# CANDIDATE_EMAIL_ENABLED is on. Never for a candidate who is already in Questlight, and never to an address outside
+# Sent by itself, to the address on the resume, when a profile has just been created and CANDIDATE_EMAIL_ENABLED is on: whoever
+# sent the resume from a company address (or on the web page or WhatsApp). Never for a candidate who is already in Questlight,
+# never when the email came from an outside sender (they are thanked in the reply itself), and never to an address outside
 # CANDIDATE_EMAIL_ONLY_TO when that is set.
 
 def candidate_greeting(intake) -> str:
@@ -221,8 +222,9 @@ def applicant_reply(out: dict) -> str:
 
 
 def candidate_email_note(result) -> str:
-    """One sentence for the recruiter about how emailing the candidate went ("" when the recruiter did not ask for it)."""
-    if not result:
+    """One sentence for the recruiter about how emailing the candidate went ("" when nothing is worth saying: no email was tried, or
+    it was left out only because of a setting, which the audit log records)."""
+    if not result or result.get("quiet"):
         return ""
     if result.get("status") == "sent":
         return "The candidate was emailed."
@@ -241,33 +243,30 @@ def _on_test_list(address: str) -> bool:
 
 async def candidate_email(intake) -> dict | None:
     """Emails the candidate that the application and profile have been received, once per file. Returns how it went
-    ({"status": sent | skipped | failed | sending, "message"}, kept on intake.candidate_email), or None when the recruiter did not say
-    the candidate applied, or the profile does not exist yet (call again when it does). Never raises. A sent or failed email is
-    never tried again: a second try could email the person twice."""
+    ({"status": sent | skipped | failed | sending, "message"}, kept on intake.candidate_email; a skip that is only about a setting has
+    "quiet": true, so nobody is told), or None when there is nothing to do: the email came from an outside sender, or the profile
+    does not exist yet (call again when it does), or it was not created here (a candidate already in Questlight). Never raises. A
+    sent or failed email is never tried again: a second try could email the person twice."""
     try:
-        if not getattr(intake, "applied", False):
+        if getattr(intake, "sender_role", "") == "applicant":  # the sender is the one thanked, in the reply itself
             return None
-        status = (intake.profile or {}).get("status")
-        if status == "duplicate":
-            intake.candidate_email = {"status": "skipped", "message": "this candidate is already in Questlight, so nothing was sent"}
-            return intake.candidate_email
-        if status != "created":
+        if (intake.profile or {}).get("status") != "created":
             return None
         earlier = getattr(intake, "candidate_email", None)
-        if earlier and earlier.get("status") in ("sending", "sent", "failed"):
+        if earlier and earlier.get("status") in ("sending", "sent", "failed", "skipped"):
             return earlier
         address = str((intake.parsed or {}).get("email") or "").strip()
         agent = settings.CANDIDATE_EMAIL_AGENT_ID or settings.PERFOX_AGENT_ID
         if not settings.CANDIDATE_EMAIL_ENABLED:
-            result = {"status": "skipped", "message": "emails to candidates are switched off"}
+            result = {"status": "skipped", "quiet": True, "message": "emails to candidates are switched off"}
         elif not address:
             result = {"status": "skipped", "message": "the resume shows no email address"}
         elif not EMAIL_RE.match(address) or any(ch in address for ch in ',;<>"'):
             result = {"status": "skipped", "message": "the email address on the resume doesn't look valid"}
         elif not _on_test_list(address):
-            result = {"status": "skipped", "message": "the address is not on the test list"}
+            result = {"status": "skipped", "quiet": True, "message": "the address is not on the test list"}
         elif not (_key() and agent and settings.PERFOX_BASE_URL):
-            result = {"status": "skipped", "message": "no Perfox agent or key is set up to send it"}
+            result = {"status": "skipped", "quiet": True, "message": "no Perfox agent or key is set up to send it"}
         else:
             intake.candidate_email = {"status": "sending", "message": "the email is being sent"}  # set before waiting: no second send
             failed, got = await _send("/outbound", {"agent_id": agent, "channel": "email", "to": address, "subject": CANDIDATE_SUBJECT,
