@@ -231,9 +231,10 @@ no email, and the page still shows the result. The audit log records `notify_ema
 
 ### Confirming to the candidate (optional)
 
-When a profile has just been created, our server emails the candidate by itself, at the address on the resume: that the
-application was received, the profile is registered in Questlight, and the recruitment team will get in touch if a suitable
-opportunity is available. Nobody has to ask for it: no flag, no tick box, nothing to write in the email. This covers a resume
+When a profile has just been created, our server emails the candidate by itself, at the address on the resume, with the wording
+HR approved ("Dear <name>," then: thank you for sharing your profile with Skillmine Technologies, the application was received, the
+recruitment team will review it, and will reach out if it fits an open position). It has no sign-off and no job, score or link;
+without a usable name it starts "Dear Candidate,". The text is `CANDIDATE_THANKS` in `app/agent/notify.py`. Nobody has to ask for it: no flag, no tick box, nothing to write in the email. This covers a resume
 that came from a company address, from the web page and from WhatsApp.
 
 The email is never sent for a candidate who is already in Questlight, for a resume with no valid email address, or for a profile
