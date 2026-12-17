@@ -229,25 +229,19 @@ when some of them are not active):
 It arrives as a new email, not a reply in the same thread (Perfox sets the subject). It is sent once per file; a refusal only means
 no email, and the page still shows the result. The audit log records `notify_email` as sent, failed or skipped, never the address.
 
-### Confirming to a candidate who applied (optional)
+### Confirming to the candidate (optional)
 
-When the recruiter says the candidate applied to us, our server emails the candidate once the profile is created: that the
+When a profile has just been created, our server emails the candidate by itself, at the address on the resume: that the
 application was received, the profile is registered in Questlight, and the recruitment team will get in touch if a suitable
-opportunity is available. If the recruiter does not say so, the candidate is not contacted at all.
-
-How the recruiter says it:
-- **Email:** in their own words above the forwarded part (for example "this candidate applied"). The agent passes
-  `candidate_applied` to `process_resume` or `queue_resumes`.
-- **Web page:** tick "This candidate applied to us" under the attached file (shown only when the switch below is on). One file goes
-  through the agent (the page adds the sentence "The candidate applied to us directly."); several files go through the batch.
-- **Chat or WhatsApp:** in their message, the same way. If they say it only later, the agent calls `process_resume` once more for
-  the same file with `candidate_applied` true: nothing is processed twice. (Several resumes sent in one go must be flagged when
-  they are queued: a batch cannot be flagged afterwards.)
+opportunity is available. Nobody has to ask for it: no flag, no tick box, nothing to write in the email. This covers a resume
+that came from a company address, from the web page and from WhatsApp.
 
 The email is never sent for a candidate who is already in Questlight, for a resume with no valid email address, or for a profile
-that was not created. A fill-in form that creates the profile later sends it then. It is sent once per file; a failure only means
-no email (the result and the recruiter's summary say so). The audit log records `notify_candidate` as sent, failed or skipped, never
-the address.
+that was not created. A fill-in form that creates the profile later sends it then. It is not sent when the resume came in by email
+from an outside sender (an applicant): that person is thanked in the reply itself (see the next section). It is sent once per
+file; a failure only means no email. The recruiter's reply says "The candidate has been sent a confirmation email" or why not, and
+says nothing when it was left out only because of a setting (switched off, test list, no agent). The audit log records
+`notify_candidate` as sent, failed or skipped, never the address.
 
 Settings (all optional; nothing is sent unless the first is `true`):
 1. `CANDIDATE_EMAIL_ENABLED=true`
@@ -259,7 +253,7 @@ Settings (all optional; nothing is sent unless the first is `true`):
 It goes through the same `POST /api/v1/outbound` as the other emails and needs the agent to have an Email Sender. The candidate
 has no email thread with the agent, so our server sets the subject itself: "Your application has been received" (Perfox's optional
 `subject` field, email only; without it Perfox would use the first line of the message). After changing the tools, click **Rediscover**; after changing the prompt, import
-`workflow_candidate_email.json` (or add the CANDIDATE APPLIED lines by hand).
+`workflow_auto_candidate_email.json` (it no longer has the "candidate applied" rules).
 
 ### Recruiter or applicant (told apart by the sender's address)
 
@@ -272,7 +266,7 @@ Perfox sends the address an email came from (`X-Sa-End-User-Email`, email channe
   the resume lacks with the fill-in link, or "send it again as a PDF or Word file". No job, score, candidate code or profile link
   is ever in it, a candidate already in Questlight gets the same thank-you, and a job description from an applicant is not
   taken in. The form page and the form-result email for an applicant say thank you only.
-  `queue_resumes` and the recruiter-only tools answer `reason: "applicant"` and do nothing; "candidate applied" is ignored.
+  `queue_resumes` and the recruiter-only tools answer `reason: "applicant"` and do nothing.
 - No address (web chat, WhatsApp, or an email with no sender): nothing changes.
 
 The list is in code (`DEFAULT_RECRUITER_DOMAINS` in `app/settings.py`), so nothing has to be set. `RECRUITER_EMAIL_DOMAINS=a.com,b.com`

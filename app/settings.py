@@ -22,8 +22,8 @@ PERFOX_MESSAGING_KEY = os.getenv("PERFOX_MESSAGING_KEY", "")
 PERFOX_WHATSAPP_FROM = os.getenv("PERFOX_WHATSAPP_FROM", "").strip()
 # The resume agent's id in Perfox: completed fill-in forms are emailed from its Email trigger's address (off when empty).
 PERFOX_AGENT_ID = os.getenv("PERFOX_AGENT_ID", "").strip()
-# A confirmation email to a candidate the recruiter said applied (app/agent/notify.py). Off unless CANDIDATE_EMAIL_ENABLED=true: until
-# then no candidate is ever emailed. It goes out through CANDIDATE_EMAIL_AGENT_ID (a Perfox agent with an Email Sender; when empty,
+# A confirmation email to the candidate of every newly created profile (app/agent/notify.py), unless an outside sender sent the resume.
+# Off unless CANDIDATE_EMAIL_ENABLED=true: until then no candidate is ever emailed. It goes out through CANDIDATE_EMAIL_AGENT_ID (a Perfox agent with an Email Sender; when empty,
 # PERFOX_AGENT_ID), and a reply from the candidate lands in that agent. CANDIDATE_EMAIL_ONLY_TO limits it to these addresses or
 # domains (comma separated, "@example.com" for a whole domain): for testing, so a real person is never emailed by mistake.
 CANDIDATE_EMAIL_ENABLED = os.getenv("CANDIDATE_EMAIL_ENABLED", "false").strip().lower() == "true"

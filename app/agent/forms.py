@@ -149,8 +149,9 @@ def _result(intake) -> dict:
            "experience": f"{total.get('years') or 0} years {total.get('months') or 0} months" if total else None,
            "roles_status": roles.get("status"), "roles_message": roles.get("message"),
            "top_roles": formatting.top_roles(roles), "screening": formatting.screening(roles)}
-    if intake.candidate_email and (intake.profile or {}).get("status") == "created":  # the recruiter said the candidate applied
-        out["candidate_email"] = notify.candidate_email_note(intake.candidate_email)
+    note = notify.candidate_email_note(intake.candidate_email) if (intake.profile or {}).get("status") == "created" else ""
+    if note:  # how emailing the candidate went (nothing when it was left out only because of a setting)
+        out["candidate_email"] = note
     return out
 
 
