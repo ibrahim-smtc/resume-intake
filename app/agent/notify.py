@@ -165,14 +165,14 @@ async def _email(intake, address: str) -> dict:
 # CANDIDATE_EMAIL_ONLY_TO when that is set.
 
 def candidate_greeting(intake) -> str:
-    """"Hi Ravi Kumar,", or just "Hi," when the name is missing or is not a plain name (letters, spaces, dots, apostrophes, hyphens):
-    the name comes from the resume, so nothing else is allowed into an email that goes out from the company's address."""
+    """"Dear Ravi Kumar,", or "Dear Candidate," when the name is missing or is not a plain name (letters, spaces, dots, apostrophes,
+    hyphens): the name comes from the resume, so nothing else is allowed into an email that goes out from the company's address."""
     name = _name(intake)
     if not name or len(name) > 80 or not all(ch.isalpha() or ch in " .'’-" for ch in name):
-        return "Hi,"
+        return "Dear Candidate,"
     if name.isupper() or name.islower():  # "RAVI KUMAR" or "ravi kumar": written as a name
         name = name.title()
-    return f"Hi {name},"
+    return f"Dear {name},"
 
 
 # What a candidate or an applicant is told once their profile exists: thank you, and nothing from our side (no job, score, candidate
@@ -181,9 +181,19 @@ APPLICANT_THANKS = ("Thank you for applying. We have received your application, 
                     "\n\nOur recruitment team will review your profile and will get in touch with you if a suitable opportunity is available.")
 
 
+# The wording HR approved for the candidate's confirmation (email and WhatsApp): nothing is added to it, not even a sign-off.
+CANDIDATE_THANKS = (
+    "Thank you for sharing your profile with Skillmine Technologies!"
+    "\n\nWe are pleased to confirm that we have successfully received your application. Our recruitment team will review your profile "
+    "and assess it against our current opportunities."
+    "\n\nIf your skills, experience, and qualifications align with any of our open positions, our team will reach out to you with "
+    "further details."
+    "\n\nWe appreciate your interest in being a part of Skillmine.")
+
+
 def candidate_email_text(intake) -> str:
     """What the candidate reads. Plain text, no links, nothing from the recruiter's side (no job, no score)."""
-    return "\n\n".join([candidate_greeting(intake), APPLICANT_THANKS, "Regards,\nRecruitment Team"])
+    return "\n\n".join([candidate_greeting(intake), CANDIDATE_THANKS])
 
 
 def _missing_phrases(items) -> list[str]:
