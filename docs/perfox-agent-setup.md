@@ -263,8 +263,9 @@ Perfox sends the address an email came from (`X-Sa-End-User-Email`, email channe
 - **Recruiter**: the domain is `skill-mine.com`, `skill-mine.co`, `skill-mine.co.in`, `skill-mine.in` or `scifi-sys.com`, or a
   subdomain of one. Everything works as described in this guide.
 - **Applicant**: any other domain (a lookalike such as `skill-mine.com.evil.test` is an applicant). The resume is still read, the
-  profile created and the roles matched and screened, but the answer the agent gets is only `reply_text`: a thank-you, or what
-  the resume lacks with the fill-in link, or "send it again as a PDF or Word file". No job, score, candidate code or profile link
+  profile created and the roles matched and screened, but the answer the agent gets is only `reply_text`: HR's thank-you (the same
+  wording as the candidate email: "Dear <name>," and no sign-off), or what the resume lacks with the fill-in link, or "send it again
+  as a PDF or Word file". No job, score, candidate code or profile link
   is ever in it, a candidate already in Questlight gets the same thank-you, and a job description from an applicant is not
   taken in. The form page and the form-result email for an applicant say thank you only.
   `queue_resumes` and the recruiter-only tools answer `reason: "applicant"` and do nothing.
