@@ -29,15 +29,8 @@ PERFOX_AGENT_ID = os.getenv("PERFOX_AGENT_ID", "").strip()
 CANDIDATE_EMAIL_ENABLED = os.getenv("CANDIDATE_EMAIL_ENABLED", "false").strip().lower() == "true"
 CANDIDATE_EMAIL_AGENT_ID = os.getenv("CANDIDATE_EMAIL_AGENT_ID", "").strip()
 CANDIDATE_EMAIL_ONLY_TO = [x.strip().lower() for x in os.getenv("CANDIDATE_EMAIL_ONLY_TO", "").split(",") if x.strip()]
-# The same for WhatsApp: the candidate of every newly created profile gets HR's approved WhatsApp template, sent from PERFOX_WHATSAPP_FROM,
-# to the phone number on the resume. Off unless CANDIDATE_WHATSAPP_ENABLED=true. The template's name and language must be exactly what
-# WhatsApp approved (one body parameter, {{1}}, the candidate's name). A number written without a country code gets
-# CANDIDATE_WHATSAPP_COUNTRY_CODE (empty: such numbers are skipped). CANDIDATE_WHATSAPP_ONLY_TO is a test list of numbers.
-CANDIDATE_WHATSAPP_ENABLED = os.getenv("CANDIDATE_WHATSAPP_ENABLED", "false").strip().lower() == "true"
-CANDIDATE_WHATSAPP_TEMPLATE = os.getenv("CANDIDATE_WHATSAPP_TEMPLATE", "resume_received").strip()
-CANDIDATE_WHATSAPP_LANGUAGE = os.getenv("CANDIDATE_WHATSAPP_LANGUAGE", "en").strip()
-CANDIDATE_WHATSAPP_COUNTRY_CODE = os.getenv("CANDIDATE_WHATSAPP_COUNTRY_CODE", "91").strip().lstrip("+")
-CANDIDATE_WHATSAPP_ONLY_TO = [x.strip() for x in os.getenv("CANDIDATE_WHATSAPP_ONLY_TO", "").split(",") if x.strip()]
+# The candidate's WhatsApp message (HR's approved template, app/agent/notify.py) uses these same two settings: it goes out when the
+# confirmation email would, and with CANDIDATE_EMAIL_ONLY_TO set only for a candidate whose email address is on that list.
 
 # Who emails the resume agent: an email from one of these domains (or a subdomain of one) is from a recruiter and gets the full
 # answer; an email from any other domain is from an applicant and gets only a short thank-you (app/agent/mcp_app.py, role_of).

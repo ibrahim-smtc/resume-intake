@@ -269,16 +269,12 @@ never for a candidate already in Questlight, never when an outside sender emaile
 means no message. The recruiter's reply does not mention it; the audit log records `notify_candidate_whatsapp` as sent, failed or
 skipped, never the number.
 
-Settings (all optional; nothing is sent unless the first is `true`):
-1. `CANDIDATE_WHATSAPP_ENABLED=true`
-2. `CANDIDATE_WHATSAPP_TEMPLATE=resume_received`: the template's name, exactly as approved (Perfox lists approved templates under
-   WhatsApp templates). A different name or language than the approved one makes Perfox refuse the message.
-3. `CANDIDATE_WHATSAPP_LANGUAGE=en`: the language code of the approved template (for example `en` or `en_US`).
-4. `CANDIDATE_WHATSAPP_COUNTRY_CODE=91`: put in front of a 10-digit number written without a country code. For 91 the number must
-   start with 6 to 9; a number that can't be told (a leading 0, too short, too long) is skipped, never guessed.
-5. `CANDIDATE_WHATSAPP_ONLY_TO=+919876543210`: while testing, only these numbers can get it. Leave empty to allow any number.
-
-The key in `PERFOX_MESSAGING_KEY` (or `PERFOX_API_KEY`) needs the `conversations:write` scope, as for the other WhatsApp messages.
+No new settings: it is switched on and off by `CANDIDATE_EMAIL_ENABLED`, and while `CANDIDATE_EMAIL_ONLY_TO` is set it only goes
+to a candidate whose email address is on that list. The template name (`resume_received`), its language (`en`) and the country
+code put in front of a 10-digit number (`91`) are in `app/agent/notify.py` (`WHATSAPP_TEMPLATE`, `WHATSAPP_LANGUAGE`,
+`WHATSAPP_COUNTRY_CODE`); the name and language must be exactly what WhatsApp approved. It is sent from `PERFOX_WHATSAPP_FROM`
+when that is set, otherwise Perfox picks the number. A number that can't be told (a leading 0, too short, too long) is skipped,
+never guessed. The key in `PERFOX_MESSAGING_KEY` (or `PERFOX_API_KEY`) needs the `conversations:write` scope.
 
 ### Recruiter or applicant (told apart by the sender's address)
 

@@ -311,18 +311,22 @@ async def candidate_email(intake) -> dict | None:
 
 
 # ---------- the candidate's own WhatsApp message ----------
-# HR's approved template (CANDIDATE_WHATSAPP_TEMPLATE, one parameter: the name), sent by itself to the phone number on the resume under
-# the same rules as the confirmation email: a profile just created, the switch CANDIDATE_WHATSAPP_ENABLED on, never for a candidate already
-# in Questlight, never when an outside sender emailed the resume, never twice for a file, and only to CANDIDATE_WHATSAPP_ONLY_TO when set.
+# HR's approved template (one parameter: the name), sent by itself to the phone number on the resume under the same rules as the
+# confirmation email and the same two settings: a profile just created, CANDIDATE_EMAIL_ENABLED on, never for a candidate already in
+# Questlight, never when an outside sender emailed the resume, never twice for a file, and with CANDIDATE_EMAIL_ONLY_TO set only when
+# the resume's email address is on that list. The template's name and language must be exactly what WhatsApp approved.
+WHATSAPP_TEMPLATE = "resume_received"
+WHATSAPP_LANGUAGE = "en"
+WHATSAPP_COUNTRY_CODE = "91"  # put in front of a 10-digit number written without a country code
 
 def whatsapp_number(raw) -> str:
     """The phone number on a resume as WhatsApp needs it ("+919876543210"), or "" when it can't be told which number it is. A number
     written with its country code ("+91 98765 43210", "0091...", "91 98765 43210") is used as it is. A 10-digit number gets
-    CANDIDATE_WHATSAPP_COUNTRY_CODE (for 91 it must start with 6 to 9, as Indian mobile numbers do). Anything else is not guessed: a
+    WHATSAPP_COUNTRY_CODE (for 91 it must start with 6 to 9, as Indian mobile numbers do). Anything else is not guessed: a
     number with a 0 in front could be a landline with its city code, so it is left out."""
     text = str(raw or "").strip()
     digits = "".join(ch for ch in text if ch.isdigit())
-    code = settings.CANDIDATE_WHATSAPP_COUNTRY_CODE
+    code = WHATSAPP_COUNTRY_CODE
     if text.startswith("+") or text.startswith("00"):
         digits = digits[2:] if text.startswith("00") else digits
         return f"+{digits}" if 11 <= len(digits) <= 15 else ""
@@ -333,11 +337,6 @@ def whatsapp_number(raw) -> str:
     if len(digits) == len(code) + 10 and digits.startswith(code):
         return f"+{digits}"
     return ""
-
-
-def _number_on_test_list(number: str) -> bool:
-    only = settings.CANDIDATE_WHATSAPP_ONLY_TO
-    return not only or number in {whatsapp_number(x) for x in only}
 
 
 async def candidate_whatsapp(intake) -> dict | None:
@@ -352,23 +351,23 @@ async def candidate_whatsapp(intake) -> dict | None:
             return earlier
         raw = str((intake.parsed or {}).get("phoneNumber") or "").strip()
         number = whatsapp_number(raw)
-        if not settings.CANDIDATE_WHATSAPP_ENABLED:
-            result = {"status": "skipped", "quiet": True, "message": "WhatsApp messages to candidates are switched off"}
+        if not settings.CANDIDATE_EMAIL_ENABLED:
+            result = {"status": "skipped", "quiet": True, "message": "messages to candidates are switched off"}
         elif not raw:
             result = {"status": "skipped", "message": "the resume shows no phone number"}
         elif not number:
             result = {"status": "skipped", "message": "the phone number on the resume can't be used for WhatsApp"}
-        elif not _number_on_test_list(number):
-            result = {"status": "skipped", "quiet": True, "message": "the number is not on the test list"}
-        elif not (_key() and settings.PERFOX_WHATSAPP_FROM and settings.PERFOX_BASE_URL and settings.CANDIDATE_WHATSAPP_TEMPLATE):
-            result = {"status": "skipped", "quiet": True, "message": "no WhatsApp number, template or Perfox key is set up to send it"}
+        elif not _on_test_list(str((intake.parsed or {}).get("email") or "").strip()):  # a test list holds email addresses
+            result = {"status": "skipped", "quiet": True, "message": "the candidate is not on the test list"}
+        elif not (_key() and settings.PERFOX_BASE_URL):
+            result = {"status": "skipped", "quiet": True, "message": "no Perfox key is set up to send it"}
         else:
             intake.candidate_whatsapp = {"status": "sending", "message": "the WhatsApp message is being sent"}  # set before waiting: no second send
-            template = {"name": settings.CANDIDATE_WHATSAPP_TEMPLATE, "body_parameters": [plain_name(_name(intake)) or "Candidate"]}
-            if settings.CANDIDATE_WHATSAPP_LANGUAGE:
-                template["language"] = settings.CANDIDATE_WHATSAPP_LANGUAGE
-            failed, _ = await _send("/messages", {"to": number, "from": settings.PERFOX_WHATSAPP_FROM, "channel": "whatsapp",
-                                                  "template": template}, "WhatsApp message to the candidate")
+            body = {"to": number, "channel": "whatsapp", "template": {"name": WHATSAPP_TEMPLATE, "language": WHATSAPP_LANGUAGE,
+                                                                       "body_parameters": [plain_name(_name(intake)) or "Candidate"]}}
+            if settings.PERFOX_WHATSAPP_FROM:  # without it Perfox picks the number
+                body["from"] = settings.PERFOX_WHATSAPP_FROM
+            failed, _ = await _send("/messages", body, "WhatsApp message to the candidate")
             result = ({"status": "failed", "message": failed["message"]} if failed
                       else {"status": "sent", "message": "the candidate was messaged on WhatsApp"})
         intake.candidate_whatsapp = result
