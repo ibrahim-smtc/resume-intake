@@ -217,6 +217,7 @@ async def _take_resume(name: str, data: bytes, token) -> dict:
         intake.notify_email = end_user_email.get()  # or, on email, the address the resume came from
         intake.sender_role = role
         await notify.candidate_email(intake)  # does something only when the profile was just created; never raises
+        await notify.candidate_whatsapp(intake)  # the same, on WhatsApp
         _show_candidate_email(out, intake)
         out["file_id"] = intake.id
         hint = formatting.next_hint((out["profile"] or {}).get("status"))
@@ -370,6 +371,7 @@ async def create_profile(file_id: str, fill_missing: bool = False) -> dict:
                 intake.run, intake.data, intake.ext, intake.parsed, fill=fill_missing)
             intake.profile = profile
     await notify.candidate_email(intake)  # a profile created just now (the form, or the recruiter's answers): confirm to the candidate
+    await notify.candidate_whatsapp(intake)
     return _offer_form(_show_candidate_email({"ok": True, "file_id": intake.id, "profile_created": profile["status"] == "created",
                         "profile": formatting.profile_view(profile),
                         "info_complete": not missing, "missing_required": missing, "missing_items": profile.get("missing_items") or [],

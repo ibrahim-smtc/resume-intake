@@ -39,6 +39,7 @@ class Intake:
         self.notified = False   # the outcome of a fill-in form has been sent (to that number or that address)
         self.sender_role = ""   # on email: "recruiter" or "applicant" (see mcp_app.role_of); an applicant is only ever told thank you
         self.candidate_email = None  # how emailing the candidate went: {"status": sent | skipped | failed | sending, "message"}, or None
+        self.candidate_whatsapp = None  # the same for the candidate's WhatsApp message
         self.form_token = None  # the token of this file's fill-in form link, once one was handed out (app/agent/forms.py)
         # The agent and the fill-in form can act on one file at the same moment: `lock` lets one step that writes to Questlight
         # (create_profile, match_roles) run at a time, `form_lock` one form submit at a time (a double click).

@@ -164,15 +164,21 @@ async def _email(intake, address: str) -> dict:
 # never when the email came from an outside sender (they are thanked in the reply itself), and never to an address outside
 # CANDIDATE_EMAIL_ONLY_TO when that is set.
 
-def greeting_for(name) -> str:
-    """"Dear Ravi Kumar,", or "Dear Candidate," when the name is missing or is not a plain name (letters, spaces, dots, apostrophes,
-    hyphens): the name comes from the resume, so nothing else is allowed into an email that goes out from the company's address."""
+def plain_name(name) -> str:
+    """The name as it may be written in a message that goes out from the company: "" when it is missing or is not a plain name
+    (letters, spaces, dots, apostrophes, hyphens), because the name comes from the resume and nothing else is allowed into it."""
     name = " ".join(str(name or "").split())
     if not name or len(name) > 80 or not all(ch.isalpha() or ch in " .'’-" for ch in name):
-        return "Dear Candidate,"
+        return ""
     if name.isupper() or name.islower():  # "RAVI KUMAR" or "ravi kumar": written as a name
         name = name.title()
-    return f"Dear {name},"
+    return name
+
+
+def greeting_for(name) -> str:
+    """"Dear Ravi Kumar,", or "Dear Candidate," when the name is missing or is not a plain name (see plain_name)."""
+    name = plain_name(name)
+    return f"Dear {name}," if name else "Dear Candidate,"
 
 
 def candidate_greeting(intake) -> str:
@@ -302,6 +308,75 @@ async def candidate_email(intake) -> dict | None:
     except Exception as exc:  # a confirmation email must never break the intake
         intake.candidate_email = {"status": "failed", "message": f"unexpected error ({type(exc).__name__})"}
         return intake.candidate_email
+
+
+# ---------- the candidate's own WhatsApp message ----------
+# HR's approved template (CANDIDATE_WHATSAPP_TEMPLATE, one parameter: the name), sent by itself to the phone number on the resume under
+# the same rules as the confirmation email: a profile just created, the switch CANDIDATE_WHATSAPP_ENABLED on, never for a candidate already
+# in Questlight, never when an outside sender emailed the resume, never twice for a file, and only to CANDIDATE_WHATSAPP_ONLY_TO when set.
+
+def whatsapp_number(raw) -> str:
+    """The phone number on a resume as WhatsApp needs it ("+919876543210"), or "" when it can't be told which number it is. A number
+    written with its country code ("+91 98765 43210", "0091...", "91 98765 43210") is used as it is. A 10-digit number gets
+    CANDIDATE_WHATSAPP_COUNTRY_CODE (for 91 it must start with 6 to 9, as Indian mobile numbers do). Anything else is not guessed: a
+    number with a 0 in front could be a landline with its city code, so it is left out."""
+    text = str(raw or "").strip()
+    digits = "".join(ch for ch in text if ch.isdigit())
+    code = settings.CANDIDATE_WHATSAPP_COUNTRY_CODE
+    if text.startswith("+") or text.startswith("00"):
+        digits = digits[2:] if text.startswith("00") else digits
+        return f"+{digits}" if 11 <= len(digits) <= 15 else ""
+    if not code:
+        return ""
+    if len(digits) == 10 and (code != "91" or digits[0] in "6789"):
+        return f"+{code}{digits}"
+    if len(digits) == len(code) + 10 and digits.startswith(code):
+        return f"+{digits}"
+    return ""
+
+
+def _number_on_test_list(number: str) -> bool:
+    only = settings.CANDIDATE_WHATSAPP_ONLY_TO
+    return not only or number in {whatsapp_number(x) for x in only}
+
+
+async def candidate_whatsapp(intake) -> dict | None:
+    """Sends the candidate HR's approved WhatsApp template, once per file. Returns how it went ({"status": sent | skipped | failed |
+    sending, "message"}, kept on intake.candidate_whatsapp; a skip that is only about a setting has "quiet": true), or None when there
+    is nothing to do (the same cases as candidate_email). Never raises. A sent or failed message is never tried again."""
+    try:
+        if getattr(intake, "sender_role", "") == "applicant" or (intake.profile or {}).get("status") != "created":
+            return None
+        earlier = getattr(intake, "candidate_whatsapp", None)
+        if earlier and earlier.get("status") in ("sending", "sent", "failed", "skipped"):
+            return earlier
+        raw = str((intake.parsed or {}).get("phoneNumber") or "").strip()
+        number = whatsapp_number(raw)
+        if not settings.CANDIDATE_WHATSAPP_ENABLED:
+            result = {"status": "skipped", "quiet": True, "message": "WhatsApp messages to candidates are switched off"}
+        elif not raw:
+            result = {"status": "skipped", "message": "the resume shows no phone number"}
+        elif not number:
+            result = {"status": "skipped", "message": "the phone number on the resume can't be used for WhatsApp"}
+        elif not _number_on_test_list(number):
+            result = {"status": "skipped", "quiet": True, "message": "the number is not on the test list"}
+        elif not (_key() and settings.PERFOX_WHATSAPP_FROM and settings.PERFOX_BASE_URL and settings.CANDIDATE_WHATSAPP_TEMPLATE):
+            result = {"status": "skipped", "quiet": True, "message": "no WhatsApp number, template or Perfox key is set up to send it"}
+        else:
+            intake.candidate_whatsapp = {"status": "sending", "message": "the WhatsApp message is being sent"}  # set before waiting: no second send
+            template = {"name": settings.CANDIDATE_WHATSAPP_TEMPLATE, "body_parameters": [plain_name(_name(intake)) or "Candidate"]}
+            if settings.CANDIDATE_WHATSAPP_LANGUAGE:
+                template["language"] = settings.CANDIDATE_WHATSAPP_LANGUAGE
+            failed, _ = await _send("/messages", {"to": number, "from": settings.PERFOX_WHATSAPP_FROM, "channel": "whatsapp",
+                                                  "template": template}, "WhatsApp message to the candidate")
+            result = ({"status": "failed", "message": failed["message"]} if failed
+                      else {"status": "sent", "message": "the candidate was messaged on WhatsApp"})
+        intake.candidate_whatsapp = result
+        intake.run.log("notify_candidate_whatsapp", result["status"], result["message"])  # the outcome only: never the number
+        return result
+    except Exception as exc:  # a WhatsApp message must never break the intake
+        intake.candidate_whatsapp = {"status": "failed", "message": f"unexpected error ({type(exc).__name__})"}
+        return intake.candidate_whatsapp
 
 
 async def form_result(intake) -> dict:

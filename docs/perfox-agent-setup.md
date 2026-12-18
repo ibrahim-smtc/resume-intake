@@ -256,6 +256,30 @@ has no email thread with the agent, so our server sets the subject itself: "Your
 `subject` field, email only; without it Perfox would use the first line of the message). After changing the tools, click **Rediscover**; after changing the prompt, import
 `workflow_auto_candidate_email.json` (it no longer has the "candidate applied" rules).
 
+### WhatsApp message to the candidate
+
+The same HR wording also goes to the candidate on WhatsApp, as an approved template (WhatsApp only lets a business message
+someone who has not written first with a template). Our server sends it by itself, from `PERFOX_WHATSAPP_FROM`, with
+`POST /api/v1/messages` and a `template` (name, language, one body parameter: the candidate's name), to the phone number on the
+resume. There is nothing to change in the agent: its prompts and tools are not involved, so there is no JSON to import and no
+Rediscover. The template body is HR's text with `Dear {{1}},` at the start.
+
+It follows the same rules as the email: only for a newly created profile (a fill-in form that creates it later sends it then),
+never for a candidate already in Questlight, never when an outside sender emailed the resume, once per file, and a failure only
+means no message. The recruiter's reply does not mention it; the audit log records `notify_candidate_whatsapp` as sent, failed or
+skipped, never the number.
+
+Settings (all optional; nothing is sent unless the first is `true`):
+1. `CANDIDATE_WHATSAPP_ENABLED=true`
+2. `CANDIDATE_WHATSAPP_TEMPLATE=resume_received`: the template's name, exactly as approved (Perfox lists approved templates under
+   WhatsApp templates). A different name or language than the approved one makes Perfox refuse the message.
+3. `CANDIDATE_WHATSAPP_LANGUAGE=en`: the language code of the approved template (for example `en` or `en_US`).
+4. `CANDIDATE_WHATSAPP_COUNTRY_CODE=91`: put in front of a 10-digit number written without a country code. For 91 the number must
+   start with 6 to 9; a number that can't be told (a leading 0, too short, too long) is skipped, never guessed.
+5. `CANDIDATE_WHATSAPP_ONLY_TO=+919876543210`: while testing, only these numbers can get it. Leave empty to allow any number.
+
+The key in `PERFOX_MESSAGING_KEY` (or `PERFOX_API_KEY`) needs the `conversations:write` scope, as for the other WhatsApp messages.
+
 ### Recruiter or applicant (told apart by the sender's address)
 
 Perfox sends the address an email came from (`X-Sa-End-User-Email`, email channel only). The app reads its domain:
