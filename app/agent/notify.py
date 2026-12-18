@@ -58,7 +58,7 @@ def email_for(intake) -> str:
     """The email: plain text in the agent's email style ("Hi," to "Recruitment Team"), with the profile and up to 3 roles.
     Never the candidate's own email address or phone number."""
     if getattr(intake, "sender_role", "") == "applicant":  # someone outside the company: thank you, nothing from our side
-        return thanks_for_intake(intake)
+        return thanks_for_intake(intake, email=True)
     profile = intake.profile or {}
     resume = f" ({intake.name})" if getattr(intake, "name", "") else ""
     name, code = _name(intake), profile.get("applicantId")
@@ -202,13 +202,27 @@ def thanks_for(name) -> str:
     return greeting_for(name) + "\n\n" + CANDIDATE_THANKS
 
 
+# The sign-off under HR's thank-you in an email, then the company logo. The mail system can't add a signature of its own, so it is
+# part of the text we send; the logo is an HTML image tag, so it only belongs in an email, never on the form page or in WhatsApp.
+SIGNATURE = "Best Regards,\nRecruitment Team"
+LOGO_URL = "https://skill-mine.com/wp-content/uploads/2021/09/6ef883e8a1319c74432101b2918236252869ed00.png"
+LOGO_HTML = f'<img src="{LOGO_URL}" alt="Skillmine Technologies" width="179" height="36">'
+
+
+def thanks_email_for(name) -> str:
+    """HR's thank-you as an email we send ourselves (POST /outbound): with the sign-off and the logo under it."""
+    return thanks_for(name) + "\n\n" + SIGNATURE + "\n\n" + LOGO_HTML
+
+
 def candidate_email_text(intake) -> str:
-    return thanks_for(_name(intake))
+    return thanks_email_for(_name(intake))
 
 
-def thanks_for_intake(intake) -> str:
-    """The same for an applicant: a candidate already in Questlight may not even have been read, so Questlight's name for them is used."""
-    return thanks_for(_name(intake) or ((intake.profile or {}).get("existing") or {}).get("name"))
+def thanks_for_intake(intake, email: bool = False) -> str:
+    """The same for an applicant: a candidate already in Questlight may not even have been read, so Questlight's name for them is used.
+    email=True gives the email version (with the sign-off and the logo); the form page uses the plain one."""
+    name = _name(intake) or ((intake.profile or {}).get("existing") or {}).get("name")
+    return thanks_email_for(name) if email else thanks_for(name)
 
 
 def _missing_phrases(items) -> list[str]:
@@ -231,8 +245,9 @@ def applicant_reply(out: dict) -> str:
         body = "We couldn't find a resume in your email. Please send it again with your resume attached as a PDF or Word (DOCX) file."
     elif decision == "needs_review":
         body = "Thank you for applying. We have received your resume."
-    elif status in ("created", "duplicate"):  # HR's wording as it is: its own greeting, no "Hi," and no sign-off
-        return thanks_for((out.get("candidate") or {}).get("name") or (profile.get("existing") or {}).get("name"))
+    elif status in ("created", "duplicate"):  # HR's wording as it is: its own greeting, no "Hi,", with the sign-off (no logo: the agent
+        # sends this as its reply, and a tag in it could be changed on the way)
+        return thanks_for((out.get("candidate") or {}).get("name") or (profile.get("existing") or {}).get("name")) + "\n\n" + SIGNATURE
     elif status in ("not_created", "skipped") and items:
         body = ("Thank you for applying. We couldn't complete your application because these details are missing from your resume:\n"
                 + "\n".join(f"- {w}" for w in _missing_phrases(items)))

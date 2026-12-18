@@ -233,8 +233,10 @@ no email, and the page still shows the result. The audit log records `notify_ema
 
 When a profile has just been created, our server emails the candidate by itself, at the address on the resume, with the wording
 HR approved ("Dear <name>," then: thank you for sharing your profile with Skillmine Technologies, the application was received, the
-recruitment team will review it, and will reach out if it fits an open position). It has no sign-off and no job, score or link;
-without a usable name it starts "Dear Candidate,". The text is `CANDIDATE_THANKS` in `app/agent/notify.py`. Nobody has to ask for it: no flag, no tick box, nothing to write in the email. This covers a resume
+recruitment team will review it, and will reach out if it fits an open position), then "Best Regards, Recruitment Team" and the
+Skillmine logo. The mail system can't add a signature of its own, so both are part of the text we send: the logo is an HTML image
+tag (`LOGO_HTML`, the Skillmine logo at its own size, with the text "Skillmine Technologies" for mail programs that don't show pictures).
+It has no job, score or link; without a usable name it starts "Dear Candidate,". The text is `CANDIDATE_THANKS` in `app/agent/notify.py`. Nobody has to ask for it: no flag, no tick box, nothing to write in the email. This covers a resume
 that came from a company address, from the web page and from WhatsApp.
 
 The email is never sent for a candidate who is already in Questlight, for a resume with no valid email address, or for a profile
@@ -284,7 +286,8 @@ Perfox sends the address an email came from (`X-Sa-End-User-Email`, email channe
   subdomain of one. Everything works as described in this guide.
 - **Applicant**: any other domain (a lookalike such as `skill-mine.com.evil.test` is an applicant). The resume is still read, the
   profile created and the roles matched and screened, but the answer the agent gets is only `reply_text`: HR's thank-you (the same
-  wording as the candidate email: "Dear <name>," and no sign-off), or what the resume lacks with the fill-in link, or "send it again
+  wording as the candidate email: "Dear <name>," and the sign-off "Best Regards, Recruitment Team"; the logo is only in the emails our
+  server sends itself, i.e. the form-result email, not in this reply), or what the resume lacks with the fill-in link, or "send it again
   as a PDF or Word file". No job, score, candidate code or profile link
   is ever in it, a candidate already in Questlight gets the same thank-you, and a job description from an applicant is not
   taken in. The form page and the form-result email for an applicant say thank you only.
