@@ -266,15 +266,20 @@ someone who has not written first with a template). Our server sends it by itsel
 resume. There is nothing to change in the agent: its prompts and tools are not involved, so there is no JSON to import and no
 Rediscover. The template body is HR's text with `Dear {{1}},` at the start.
 
+The sign-off ("Best Regards, Recruitment Team") needs a second template, because an approved template can't be edited: the same
+text with the sign-off under it, named `resume_received_v2`. The server tries it first, and when Perfox refuses it (not approved
+yet) the first template, `resume_received`, goes out instead, so nothing has to be switched when the new one is approved. A
+refusal means nothing was sent; any other failure (no answer, a server error) is not retried, so no candidate gets two messages.
+
 It follows the same rules as the email: only for a newly created profile (a fill-in form that creates it later sends it then),
 never for a candidate already in Questlight, never when an outside sender emailed the resume, once per file, and a failure only
 means no message. The recruiter's reply does not mention it; the audit log records `notify_candidate_whatsapp` as sent, failed or
 skipped, never the number.
 
 No new settings: it is switched on and off by `CANDIDATE_EMAIL_ENABLED`, and while `CANDIDATE_EMAIL_ONLY_TO` is set it only goes
-to a candidate whose email address is on that list. The template name (`resume_received`), its language (`en`) and the country
-code put in front of a 10-digit number (`91`) are in `app/agent/notify.py` (`WHATSAPP_TEMPLATE`, `WHATSAPP_LANGUAGE`,
-`WHATSAPP_COUNTRY_CODE`); the name and language must be exactly what WhatsApp approved. It is sent from `PERFOX_WHATSAPP_FROM`
+to a candidate whose email address is on that list. The template names (`resume_received_v2`, then `resume_received`), their language (`en`) and the
+country code put in front of a 10-digit number (`91`) are in `app/agent/notify.py` (`WHATSAPP_TEMPLATE_SIGNED`,
+`WHATSAPP_TEMPLATE`, `WHATSAPP_LANGUAGE`, `WHATSAPP_COUNTRY_CODE`); the name and language must be exactly what WhatsApp approved. It is sent from `PERFOX_WHATSAPP_FROM`
 when that is set, otherwise Perfox picks the number. A number that can't be told (a leading 0, too short, too long) is skipped,
 never guessed. The key in `PERFOX_MESSAGING_KEY` (or `PERFOX_API_KEY`) needs the `conversations:write` scope.
 

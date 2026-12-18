@@ -329,7 +329,10 @@ async def candidate_email(intake) -> dict | None:
 # HR's approved template (one parameter: the name), sent by itself to the phone number on the resume under the same rules as the
 # confirmation email and the same two settings: a profile just created, CANDIDATE_EMAIL_ENABLED on, never for a candidate already in
 # Questlight, never when an outside sender emailed the resume, never twice for a file, and with CANDIDATE_EMAIL_ONLY_TO set only when
-# the resume's email address is on that list. The template's name and language must be exactly what WhatsApp approved.
+# the resume's email address is on that list. The templates' names and language must be exactly what WhatsApp approved.
+# A template's text can't be changed once approved, so the sign-off ("Best Regards, Recruitment Team") is a second template with the
+# same text: it is tried first, and when Perfox refuses it (it is not approved yet, or no longer) HR's first template goes out instead.
+WHATSAPP_TEMPLATE_SIGNED = "resume_received_v2"
 WHATSAPP_TEMPLATE = "resume_received"
 WHATSAPP_LANGUAGE = "en"
 WHATSAPP_COUNTRY_CODE = "91"  # put in front of a 10-digit number written without a country code
@@ -378,11 +381,14 @@ async def candidate_whatsapp(intake) -> dict | None:
             result = {"status": "skipped", "quiet": True, "message": "no Perfox key is set up to send it"}
         else:
             intake.candidate_whatsapp = {"status": "sending", "message": "the WhatsApp message is being sent"}  # set before waiting: no second send
-            body = {"to": number, "channel": "whatsapp", "template": {"name": WHATSAPP_TEMPLATE, "language": WHATSAPP_LANGUAGE,
-                                                                       "body_parameters": [plain_name(_name(intake)) or "Candidate"]}}
-            if settings.PERFOX_WHATSAPP_FROM:  # without it Perfox picks the number
-                body["from"] = settings.PERFOX_WHATSAPP_FROM
-            failed, _ = await _send("/messages", body, "WhatsApp message to the candidate")
+            for name in [n for n in (WHATSAPP_TEMPLATE_SIGNED, WHATSAPP_TEMPLATE) if n]:
+                body = {"to": number, "channel": "whatsapp", "template": {"name": name, "language": WHATSAPP_LANGUAGE,
+                                                                           "body_parameters": [plain_name(_name(intake)) or "Candidate"]}}
+                if settings.PERFOX_WHATSAPP_FROM:  # without it Perfox picks the number
+                    body["from"] = settings.PERFOX_WHATSAPP_FROM
+                failed, _ = await _send("/messages", body, "WhatsApp message to the candidate")
+                if not failed or failed.get("http") not in (400, 404, 422):
+                    break  # sent, or a failure that is not about the template (no answer, a server error): never send a second message
             result = ({"status": "failed", "message": failed["message"]} if failed
                       else {"status": "sent", "message": "the candidate was messaged on WhatsApp"})
         intake.candidate_whatsapp = result
