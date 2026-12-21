@@ -255,7 +255,7 @@ Settings (all optional; nothing is sent unless the first is `true`):
    empty to allow any address.
 
 It goes through the same `POST /api/v1/outbound` as the other emails and needs the agent to have an Email Sender. The candidate
-has no email thread with the agent, so our server sets the subject itself: "Your application has been received" (Perfox's optional
+has no email thread with the agent, so our server sets the subject itself: "Skillmine Technologies - Hiring Alerts - Application Successfully Received" (Perfox's optional
 `subject` field, email only; without it Perfox would use the first line of the message). After changing the tools, click **Rediscover**; after changing the prompt, import
 `workflow_auto_candidate_email.json` (it no longer has the "candidate applied" rules).
 
