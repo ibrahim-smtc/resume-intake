@@ -331,8 +331,10 @@ async def candidate_email(intake) -> dict | None:
 # Questlight, never when an outside sender emailed the resume, never twice for a file, and with CANDIDATE_EMAIL_ONLY_TO set only when
 # the resume's email address is on that list. The templates' names and language must be exactly what WhatsApp approved.
 # A template's text can't be changed once approved, so the sign-off ("Best Regards, Recruitment Team") is a second template with the
-# same text: it is tried first, and when Perfox refuses it (it is not approved yet, or no longer) HR's first template goes out instead.
-WHATSAPP_TEMPLATE_SIGNED = "resume_received_v2"
+# same text, resume_received_v2. It stays "" (off) until WhatsApp has approved it: Perfox accepts a template that is not approved and
+# WhatsApp rejects it afterwards (error 340), so there is no refusal to fall back on and the candidate would get nothing. Once it is
+# approved, put its name here: it is then tried first, and HR's first template goes out only if Perfox refuses it straight away.
+WHATSAPP_TEMPLATE_SIGNED = ""
 WHATSAPP_TEMPLATE = "resume_received"
 WHATSAPP_LANGUAGE = "en"
 WHATSAPP_COUNTRY_CODE = "91"  # put in front of a 10-digit number written without a country code
