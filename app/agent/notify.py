@@ -202,17 +202,15 @@ def thanks_for(name) -> str:
     return greeting_for(name) + "\n\n" + CANDIDATE_THANKS
 
 
-# The sign-off under HR's thank-you in an email, then the company logo. The mail system can't add a signature of its own, so it is
-# part of the text we send; the logo is a markdown image, so it only belongs in an email, never on the form page or in WhatsApp.
-# (An HTML <img> tag was tried first: Perfox's /outbound shows it as plain text in the email.)
+# The sign-off under HR's thank-you in an email. The mail system can't add a signature of its own, so it is part of the text we send.
+# No logo: Perfox's /outbound email shows text and links only. An HTML <img> tag showed as plain text, and a markdown image as a
+# "!" and a link to the picture (both seen on UAT, 2026-12-21). It needs Perfox to allow pictures in the email body.
 SIGNATURE = "Best Regards,\nRecruitment Team"
-LOGO_URL = "https://skill-mine.com/wp-content/uploads/2021/09/6ef883e8a1319c74432101b2918236252869ed00.png"
-LOGO_IMAGE = f"![Skillmine Technologies]({LOGO_URL})"
 
 
 def thanks_email_for(name) -> str:
-    """HR's thank-you as an email we send ourselves (POST /outbound): with the sign-off and the logo under it."""
-    return thanks_for(name) + "\n\n" + SIGNATURE + "\n\n" + LOGO_IMAGE
+    """HR's thank-you as an email we send ourselves (POST /outbound): with the sign-off under it."""
+    return thanks_for(name) + "\n\n" + SIGNATURE
 
 
 def candidate_email_text(intake) -> str:

@@ -233,11 +233,10 @@ no email, and the page still shows the result. The audit log records `notify_ema
 
 When a profile has just been created, our server emails the candidate by itself, at the address on the resume, with the wording
 HR approved ("Dear <name>," then: thank you for sharing your profile with Skillmine Technologies, the application was received, the
-recruitment team will review it, and will reach out if it fits an open position), then "Best Regards, Recruitment Team" and the
-Skillmine logo. The mail system can't add a signature of its own, so both are part of the text we send: the logo is a markdown image
-(`LOGO_IMAGE`, with the text "Skillmine Technologies" for mail programs that don't show pictures). An HTML `<img>` tag was tried first
-and Perfox's `/outbound` showed it as plain text in the email (seen on UAT 2026-12-18); whether `/outbound` turns the markdown image into
-a picture is not confirmed, so check the first email.
+recruitment team will review it, and will reach out if it fits an open position), then "Best Regards, Recruitment Team". The mail
+system can't add a signature of its own, so it is part of the text we send. There is no logo: Perfox's `/outbound` email shows text
+and links only (an HTML `<img>` tag showed as plain text, a markdown image as a link to the picture), so a logo needs Perfox to allow
+pictures in the email body.
 It has no job, score or link; without a usable name it starts "Dear Candidate,". The text is `CANDIDATE_THANKS` in `app/agent/notify.py`. Nobody has to ask for it: no flag, no tick box, nothing to write in the email. This covers a resume
 that came from a company address, from the web page and from WhatsApp.
 
