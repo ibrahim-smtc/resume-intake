@@ -10,7 +10,7 @@ TIMEOUT_S = 8
 EMAIL_MAX = 2000  # Perfox's limit for an outbound opening message
 # The candidate has not written to the agent, so there is no email thread to take a subject from: without one Perfox uses the first
 # line of the message ("Hi Ravi,"). Perfox's optional "subject" on /outbound (email only) sets it.
-CANDIDATE_SUBJECT = "Your application has been received"
+CANDIDATE_SUBJECT = "Skillmine Technologies - Hiring Alerts - Application Successfully Received"  # the subject UAT asked for
 SCREENING_WORDS = {"screened": "added to Screening", "already": "already on this job", "failed": "Screening failed",
                    "skipped": "not screened"}
 
