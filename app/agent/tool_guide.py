@@ -15,7 +15,7 @@ class GuideGroup(TypedDict):
 TOOL_GUIDE: list[GuideGroup] = [
     {"group": "Taking in resumes", "items": [
         {"title": "Take in a resume", "tools": ["process_resume"], "writes": True,
-         "does": "Drop or send a PDF or DOCX resume. I screen out files that aren't resumes, read it, create the "
+         "does": "Drop or send a PDF, DOC or DOCX resume. I screen out files that aren't resumes, read it, create the "
                  "candidate's profile in Questlight, show the best matching roles with their status (Active, On Hold, Closed...) and add the "
                  "candidate to the top 3 at the Screening stage. When the profile is created the candidate also gets a confirmation email "
                  "(when that is switched on).",

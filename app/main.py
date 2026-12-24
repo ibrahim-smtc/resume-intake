@@ -112,7 +112,7 @@ async def bulk_upload(files: list[UploadFile] = File(...)):
         data = await upload.read(settings.MAX_UPLOAD_BYTES + 1)
         problem = None
         if not name.lower().endswith(pipeline.ALLOWED_TYPES):
-            problem = "only PDF, DOCX, TXT or DOC files can be read"
+            problem = "file type not accepted: resumes only as PDF, DOC or DOCX (job descriptions also TXT)"
         elif len(data) > settings.MAX_UPLOAD_BYTES:
             problem, data = f"the file is larger than {settings.MAX_UPLOAD_LABEL}", None
         taken.append((name, data, problem))

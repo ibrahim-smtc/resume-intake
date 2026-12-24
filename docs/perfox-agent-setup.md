@@ -296,7 +296,7 @@ Perfox sends the address an email came from (`X-Sa-End-User-Email`, email channe
   profile created and the roles matched and screened, but the answer the agent gets is only `reply_text`: HR's thank-you (the same
   wording as the candidate email: "Dear <name>," and the sign-off "Best Regards, Recruitment Team"; the logo is only in the emails our
   server sends itself, i.e. the form-result email, not in this reply), or what the resume lacks with the fill-in link, or "send it again
-  as a PDF or Word file". No job, score, candidate code or profile link
+  as a PDF, DOC or DOCX file" (a file in another format also gets the server's own format notice by email). No job, score, candidate code or profile link
   is ever in it, a candidate already in Questlight gets the same thank-you, and a job description from an applicant is not
   taken in. The form page and the form-result email for an applicant say thank you only.
   `queue_resumes` and the recruiter-only tools answer `reason: "applicant"` and do nothing.
@@ -399,7 +399,7 @@ click Rediscover on the integration so the agent sees it.)
 
 1. In the page, type `/tools` to see what the assistant can do (answered by the page, not the agent).
 2. Ask "how many roles are open?" (read-only, checks the whole chain).
-3. Attach a synthetic test resume (PDF or DOCX). This creates a profile in the Questlight
+3. Attach a synthetic test resume (PDF, DOC or DOCX). This creates a profile in the Questlight
    dev tenant (or reports a duplicate if that email is already there).
 4. Attach a sample JD (PDF, DOCX, TXT, or DOC), or paste one. This creates a job in the
    Questlight dev tenant (it may also be synced to Spotlight, Questlight's referral platform) and screens real dev candidates
