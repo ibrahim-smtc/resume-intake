@@ -300,7 +300,7 @@
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button></div>
         <div class="row">
           <input id="picker" type="file" accept=".pdf,.docx,.txt,.doc" multiple hidden>
-          <button class="round" id="plus" type="button" aria-label="Attach resumes (PDF or DOCX), one or several" title="Attach resumes (PDF or DOCX), one or several">
+          <button class="round" id="plus" type="button" aria-label="Attach resumes (PDF, DOC or DOCX), one or several" title="Attach resumes (PDF, DOC or DOCX), one or several">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
           </button>
           <textarea id="text" rows="1" placeholder="Type a message, or click + to attach a resume" aria-label="Message"></textarea>
@@ -308,7 +308,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
           </button>
         </div>
-        <div class="hint">A resume (PDF, DOCX) or a job description (PDF, DOCX, TXT, DOC), up to <span id="max-mb">5</span> MB. Attach one or several; drag and drop anywhere on this page. Type /tools to see what I can do.</div>
+        <div class="hint">A resume (PDF, DOC, DOCX) or a job description (PDF, DOCX, TXT, DOC), up to <span id="max-mb">5</span> MB. Attach one or several; drag and drop anywhere on this page. Type /tools to see what I can do.</div>
       </form>
     </div>
   </div>
@@ -370,7 +370,7 @@
     }
 
     function fileProblem(file) {
-      if (!/\.(pdf|docx|txt|doc)$/i.test(file.name)) return `${file.name}: I can only read PDF, DOCX, TXT or DOC files.`;
+      if (!/\.(pdf|docx|txt|doc)$/i.test(file.name)) return `${file.name}: file type not accepted. Resumes are accepted only as PDF, DOC or DOCX files (job descriptions also as TXT).`;
       if (file.size > maxMb * 1024 * 1024) return `${file.name} is larger than ${maxMb} MB.`;
       if (file.size === 0) return `${file.name} is empty.`;
       return null;
@@ -410,7 +410,7 @@
       if (files.length > 1) batch(files);   // several resumes: one at a time, in the background (app/agent/bulk.py)
       else if (agentMode) chat(words, files[0] || null);
       else if (files[0]) run(files[0]);
-      else addBot(el("div", "For now I can only take in resumes: click + to attach a PDF or DOCX."));
+      else addBot(el("div", "For now I can only take in resumes: click + to attach a PDF, DOC or DOCX."));
     });
 
     let greeted = false;

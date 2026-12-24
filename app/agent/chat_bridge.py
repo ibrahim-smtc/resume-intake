@@ -57,12 +57,12 @@ def token_of(text):
     return match.group(1) if match else None
 
 
-ACCEPTED = (".pdf", ".docx", ".txt", ".doc")  # resumes are PDF or DOCX; a job description may also be TXT or DOC
+ACCEPTED = (".pdf", ".docx", ".txt", ".doc")  # resumes are PDF, DOC or DOCX; a job description may also be TXT
 
 
 def file_problem(name: str, data: bytes):
     if Path(name).suffix.lower() not in ACCEPTED:
-        return f"{name}: I can only read PDF, DOCX, TXT or DOC files."
+        return f"{name}: file type not accepted. Resumes are accepted only as PDF, DOC or DOCX files (job descriptions also as TXT)."
     if not data:
         return f"{name} is empty."
     if len(data) > settings.MAX_UPLOAD_BYTES:

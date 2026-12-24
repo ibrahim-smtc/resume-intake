@@ -47,7 +47,7 @@ def _for_recruiters_only() -> dict:
 
 @mcp.tool()
 async def process_resume(file_url: str, file_name: str = "") -> dict:
-    """Process ONE candidate resume the recruiter has shared (PDF or DOCX). USE THIS BY DEFAULT for an attached file.
+    """Process ONE candidate resume the recruiter has shared (PDF, DOC or DOCX). USE THIS BY DEFAULT for an attached file.
     If the file turns out to be a job description, the JD intake runs instead and the result has kind "job_description"
     (report it as described under process_job_description).
 
@@ -73,6 +73,10 @@ async def process_resume(file_url: str, file_name: str = "") -> dict:
     If the result says status "still_working" (decision "in_progress"), the file is still being read: nothing has failed. Call
     process_resume again right away with exactly the same file_url and file_name: it joins the work already running and answers
     when it is done (up to 4 calls in all).
+
+    A file in any other format (an image, a spreadsheet, a .txt resume...) is not taken: the result has rejected_format true
+    and format_notice (the server has already emailed or WhatsApped the sender the accepted formats when status is "sent").
+    Follow its "next": never say the file is being processed.
 
     Result fields to report to the recruiter:
     - decision: "accepted" (a resume), "junk" (not a resume, discarded), "needs_review" (unclear, a person must look),
@@ -109,7 +113,7 @@ async def process_resume(file_url: str, file_name: str = "") -> dict:
 @mcp.tool()
 async def queue_resumes(files: list[dict[str, str]], wait: bool = False) -> dict:
     """Take in SEVERAL resumes from ONE email at once (email only). Use this instead of process_resume when an email has 2 or
-    more resume files (.pdf, .docx). files is a list of {"file_url": ..., "file_name": ...}, one per resume, URLs exactly as received.
+    more resume files (.pdf, .doc, .docx). files is a list of {"file_url": ..., "file_name": ...}, one per resume, URLs exactly as received.
     Only the resumes attached to THIS email: never files from an earlier email in the thread (list_attachments shows those too).
     The candidate of each NEW profile is sent a confirmation email by the server itself (when that is switched on), never one
     already in Questlight: you never ask for it, and the summary says how it went.
@@ -201,16 +205,33 @@ async def _once(key: str, start, tool: str = "process_resume", **wording):
     return task.result() if task in done else _still_working(tool, **wording)
 
 
-async def _take_resume(name: str, data: bytes, token) -> dict:
+async def _tell_wrong_format(out: dict, name: str, data: bytes, token) -> dict:
+    """A file turned away for its format alone: the server itself tells whoever sent it (by email and/or WhatsApp, from this
+    request's sender) which formats are taken, whatever the agent then writes. Adds format_notice to the answer."""
+    if out.get("rejected_format") and not bulk.looks_like_logo(name):  # a signature's logo picked up by mistake: nobody is told
+        key = str(token or intakes.content_token(data))
+        out["format_notice"] = await notify.wrong_format([name], end_user_email.get(), end_user_phone.get(), key)
+        out["next"] = ("the file's format is not accepted. " + (
+            "The server has already sent the sender a notice with the accepted formats: say in one sentence that resumes are "
+            "accepted only as PDF, DOC or DOCX and ask for the file again in one of them" if out["format_notice"]["status"] == "sent"
+            else "Tell the sender plainly: resumes are accepted only as PDF, DOC or DOCX (job descriptions also as TXT); ask for "
+                 "the file again in one of these formats"))
+    return out
+
+
+async def _take_resume(name: str, data: bytes, token, notice: bool = True) -> dict:
     """The resume intake for a downloaded file. A file that turns out to be a job description goes to the JD intake
     instead (pipeline.process_file does that), and the answer is the JD's. The candidate of a newly created profile is sent a
-    confirmation email (notify.candidate_email), unless the email came from an outside sender."""
+    confirmation email (notify.candidate_email), unless the email came from an outside sender. A file in a format that is not
+    taken is answered by the format notice to its sender (notice=False: not here, the bulk summary does it)."""
     state = {}
     role = sender_role.get()  # someone outside the company: their email can never make a job
     result = await pipeline.process_file(name, data, CHANNEL, state, allow_jd=role != "applicant")
     if result.get("kind"):  # it was a job description: the JD intake ran
         return _jd_answer(state, name, data, result, token)
     out = formatting.for_agent(result)
+    if notice:
+        await _tell_wrong_format(out, name, data, token)
     intake = intakes.keep_for_follow_up(state, name, data, result, token)
     if intake:  # the same file can now be followed up: supply what is missing, retry, match roles
         intake.notify_phone = end_user_phone.get()  # where a fill-in form's outcome is sent: the WhatsApp number,
@@ -553,6 +574,8 @@ async def _jd_job(file_url: str, file_name: str, text: str) -> dict:
             out = await _take_resume(name, data, token)
             out["kind"] = "resume"
             return out
+        if result.get("rejected_format"):
+            return await _tell_wrong_format(formatting.job_for_agent(result), name, data, token)
         return _jd_answer(state, name, data, result, token)
     token = intakes.pasted_token(text)
     earlier = intakes.find(token)
@@ -562,7 +585,7 @@ async def _jd_job(file_url: str, file_name: str, text: str) -> dict:
     result = await job_pipeline.process_jd(job_pipeline.PASTED, None, text, CHANNEL, state)
     if result.get("kind") == "resume":
         return {"ok": False, "kind": "resume", "error": "this text looks like a resume, not a job description: a resume has to be "
-                "attached as a PDF or DOCX file"}
+                "attached as a PDF, DOC or DOCX file"}
     return _jd_answer(state, job_pipeline.PASTED, text.encode("utf-8"), result, token)
 
 

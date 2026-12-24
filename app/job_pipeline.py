@@ -46,7 +46,9 @@ async def check_input(run: audit.Run, name: str, data, text):
         else:
             ext = Path(name).suffix.lower()
             if ext not in JD_TYPES:
-                return None, None, None, _fail(run, "intake", f"unsupported file type ({ext or 'no extension'}): send a PDF, DOCX, TXT or DOC file")
+                failed = _fail(run, "intake", f"file type not accepted ({ext or 'no extension'}): job descriptions are accepted only as "
+                               "PDF, DOC, DOCX or TXT files (resumes as PDF, DOC or DOCX)")
+                return None, None, None, {**failed, "rejected_format": True}
             if not data:
                 return None, None, None, _fail(run, "intake", "empty file")
             if len(data) > settings.MAX_UPLOAD_BYTES:

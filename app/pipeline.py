@@ -7,7 +7,7 @@ from app.intake import documents, junk, matching, questlight
 from app.observability import audit, tracing
 from app.parsing import service
 
-RESUME_TYPES = (".pdf", ".docx")  # what the resume parser reads
+RESUME_TYPES = (".pdf", ".docx", ".doc")  # what a resume may be (a .doc goes to the parser as its text)
 ALLOWED_TYPES = (".pdf", ".docx", ".txt", ".doc")  # what is taken in: a TXT or DOC may turn out to be a JD (app/job_pipeline.py)
 
 # Candidate fields redacted when MASKING_ENABLED=true.
@@ -22,10 +22,22 @@ def redact(parsed: dict) -> dict:
     return {k: (REDACTED if k in REDACT_FIELDS and v else v) for k, v in parsed.items()}
 
 
-def fail(run: audit.Run, step: str, error: str) -> dict:
+def fail(run: audit.Run, step: str, error: str, rejected_format: bool = False) -> dict:
+    """rejected_format: the file was turned away for its type alone, so the sender is told which formats are taken
+    (notify.wrong_format)."""
     run.log(step, "error", error)
     tracing.current().fail(error)
-    return {"file": run.file, "ok": False, "error": error}
+    out = {"file": run.file, "ok": False, "error": error}
+    if rejected_format:
+        out["rejected_format"] = True
+    return out
+
+
+FORMAT_RULE = "resumes are accepted only as PDF, DOC or DOCX files (job descriptions also as TXT)"
+
+
+def wrong_type(ext: str) -> bool:
+    return ext not in ALLOWED_TYPES
 
 
 def stopped(name: str, verdict) -> dict:
@@ -47,8 +59,8 @@ def success(name: str, verdict, parsed, masked_b64, warning, missing, recommende
 # ---------- the steps ----------
 
 def intake_error(ext: str, data: bytes):
-    if ext not in ALLOWED_TYPES:
-        return f"unsupported file type ({ext or 'no extension'}): send a PDF or DOCX resume (or a PDF, DOCX, TXT or DOC job description)"
+    if wrong_type(ext):
+        return f"file type not accepted ({ext or 'no extension'}): {FORMAT_RULE}"
     if not data:
         return "empty file"
     if len(data) > settings.MAX_UPLOAD_BYTES:
@@ -62,7 +74,7 @@ async def junk_step(run: audit.Run, name: str, ext: str, data: bytes):
     with tracing.span("intake checks"):
         error = intake_error(ext, data)
         if error:
-            return None, None, fail(run, "intake", error)
+            return None, None, fail(run, "intake", error, rejected_format=wrong_type(ext))
     with tracing.span("junk check") as s:
         text, has_images, read_err = await documents.read_text(data, ext)
         if read_err:
@@ -241,8 +253,8 @@ async def run_pipeline(run: audit.Run, name: str, ext: str, data: bytes, state: 
     if verdict.decision != "accepted":
         return stopped(name, verdict)
     if ext not in RESUME_TYPES:
-        return fail(run, "intake", f"this looks like a resume, but resumes are read from PDF or DOCX only ({ext} given): "
-                    "ask for it as a PDF or DOCX")
+        return fail(run, "intake", f"this looks like a resume, but {ext} files are not accepted for resumes: {FORMAT_RULE}",
+                    rejected_format=True)
 
     # Already in Questlight? The email written in the resume is looked up first (about 1 s), so a candidate who exists is
     # answered at once, without the 20-30 s parse, the questions about missing details or the profile call.

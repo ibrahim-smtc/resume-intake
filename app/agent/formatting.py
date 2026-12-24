@@ -73,8 +73,10 @@ def next_hint(status):
 def for_agent(result: dict) -> dict:
     """Trims the pipeline's result to what the agent needs."""
     if not result["ok"]:
-        return {"ok": False, "decision": "error", "file": result["file"], "error": result["error"],
-                "profile_created": False}
+        out = {"ok": False, "decision": "error", "file": result["file"], "error": result["error"], "profile_created": False}
+        if result.get("rejected_format"):
+            out["rejected_format"] = True
+        return out
     profile = result.get("profile") or {}
     roles = result.get("roles") or {}
     return {
@@ -98,6 +100,7 @@ def for_applicant(out: dict) -> dict:
     """What the agent is given when the email came from an applicant (a sender outside the company): only the reply to send. The
     candidate, the roles, the screening, the candidate code and the profile link are left out, so nothing of them can end up in it."""
     return {"ok": out.get("ok", True), "sender": "applicant", "file": out.get("file"), "decision": out.get("decision"),
+            **({"format_notice": out["format_notice"]} if out.get("format_notice") else {}),
             "reply_text": notify.applicant_reply(out),
             "next": "your whole reply is reply_text, word for word: this email is from an applicant, not a recruiter. Add nothing"}
 
@@ -136,8 +139,11 @@ def status_of(intake: Intake) -> dict:
 def job_for_agent(result: dict) -> dict:
     """Trims the JD intake's result (app/job_pipeline.py) to what the agent needs."""
     if not result["ok"]:
-        return {"ok": False, "kind": "job_description", "decision": "error", "file": result.get("file"),
-                "error": result["error"], "job_created": False}
+        out = {"ok": False, "kind": "job_description", "decision": "error", "file": result.get("file"),
+               "error": result["error"], "job_created": False}
+        if result.get("rejected_format"):
+            out["rejected_format"] = True
+        return out
     kind = result.get("kind")
     if kind in ("junk", "unclear"):
         return {"ok": True, "kind": kind, "decision": result["decision"], "file": result.get("file"),

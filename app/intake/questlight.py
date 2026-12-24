@@ -15,7 +15,8 @@ from app.observability import tracing
 TIMEOUT_S = 60
 LOOKUP_TIMEOUT_S = 8  # the "is this email already in Questlight?" check: when it is slow the intake goes on without it
 MIME = {".pdf": "application/pdf",
-        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".doc": "application/msword"}  # Questlight may not take an old .doc: then the profile is made without the file
 
 
 def upload_name(name: str, ext: str) -> str:
@@ -379,11 +380,15 @@ async def create_profile(applicant: dict, name: str, data: bytes, ext: str) -> d
         result = await _send_profile(headers, parts + ([("resume", (upload_name(name, ext), data, MIME[ext]))] if attach else []))
         # A 5xx with the file attached (its upload or the masking failing) saved nothing (one transaction), so the profile
         # is created without the file rather than not at all. A timeout is not retried: that profile may have been saved.
-        if attach and result["status"] == "failed" and result.get("http_status", 0) >= 500:
+        # An old .doc is tried too, and any refusal of it (a 4xx as well) means the same: the profile without the file.
+        refused_doc = ext == ".doc" and result.get("http_status", 0) >= 400
+        if attach and result["status"] == "failed" and (result.get("http_status", 0) >= 500 or refused_doc):
             s.set(first_try=result["message"])
             result = await _send_profile(headers, parts)
             if result["status"] == "created":
-                result["message"] = "profile created in Questlight, but WITHOUT the resume file: attaching it failed on Questlight's side"
+                result["message"] = ("profile created in Questlight, but WITHOUT the resume file: Questlight did not take the .doc file"
+                                     if refused_doc else
+                                     "profile created in Questlight, but WITHOUT the resume file: attaching it failed on Questlight's side")
             attach = False
         result["resume_attached"] = attach and result["status"] == "created"
         s.set(outcome=result["status"], resume_attached=result["resume_attached"])

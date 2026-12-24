@@ -1,5 +1,7 @@
 """Tells whoever sent a resume how its fill-in form ended, through Perfox: on WhatsApp with POST /messages (WhatsApp only),
 on email with POST /outbound (sent as written, from the address on the agent's Email trigger)."""
+import time
+
 import httpx
 
 from app import net, settings
@@ -158,6 +160,83 @@ async def _email(intake, address: str) -> dict:
     return {"status": "sent", "message": "the outcome was emailed to whoever sent the resume"}
 
 
+# ---------- a file in a format that is not taken ----------
+# Sent by the server itself, whatever the agent writes in its own reply: whoever sent the file (a recruiter or an applicant) is told
+# plainly which formats are taken. Once per file (or per bulk email): asking again about the same file sends nothing more.
+
+FORMAT_SUBJECT = "Skillmine Technologies - Hiring Alerts - File Format Not Accepted"
+FORMAT_RULE = ("Resumes are accepted only as PDF, DOC or DOCX files (job descriptions as PDF, DOC, DOCX or TXT files). "
+               "Please send it again in one of these formats.")
+FORMAT_REPEAT_S = 24 * 3600
+_format_sent: dict[str, float] = {}  # key -> when the notice went out
+
+
+def _shown_name(name) -> str:
+    """The file name as it may be written in the notice: no path, no control characters, not too long."""
+    name = str(name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = " ".join("".join(ch for ch in name if ch.isprintable()).split())
+    return (name[:77] + "...") if len(name) > 80 else (name or "the file")
+
+
+def format_notice(names: list) -> str:
+    """The notice, as plain text in the agent's email style."""
+    shown = [_shown_name(n) for n in names] or ["the file"]
+    what = shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " and " + shown[-1]
+    verb = "was" if len(shown) == 1 else "were"
+    body = f"{what} {verb} not accepted. {FORMAT_RULE}"
+    return f"Hi,\n\n{body}\n\nRegards,\nRecruitment Team"[:EMAIL_MAX]
+
+
+def _already_told(key: str) -> bool:
+    now = time.time()
+    for k, at in list(_format_sent.items()):  # forget the old ones so the dict never grows for good
+        if now - at > FORMAT_REPEAT_S:
+            _format_sent.pop(k, None)
+    if not key:
+        return False
+    if key in _format_sent:
+        return True
+    _format_sent[key] = now
+    return False
+
+
+async def wrong_format(names: list, email: str = "", phone: str = "", key: str = "") -> dict:
+    """Emails (POST /outbound) and/or WhatsApps (POST /messages) the sender the format notice. Never raises.
+    Returns {"status": sent | skipped | failed, "message": ...}."""
+    email, phone = (email or "").strip(), (phone or "").strip()
+    if not (email or phone):
+        return {"status": "skipped", "message": "no email address or WhatsApp number came with this file"}
+    if _already_told(key):
+        return {"status": "skipped", "message": "the sender was already told about this file's format"}
+    text, done, problems = format_notice(names), [], []
+    try:
+        if email:
+            if _key() and settings.PERFOX_AGENT_ID and settings.PERFOX_BASE_URL:
+                failed, got = await _send("/outbound", {"agent_id": settings.PERFOX_AGENT_ID, "channel": "email", "to": email,
+                                                        "subject": FORMAT_SUBJECT, "opening_message": text}, "format notice email")
+                if not failed and got.get("send_authorized") is False:
+                    failed = {"message": "Perfox did not send the format notice email: the agent has no Email Sender"}
+                (problems.append(failed["message"]) if failed else done.append("email"))
+            else:
+                problems.append("the format notice email was not sent: PERFOX_AGENT_ID, a Perfox key or PERFOX_BASE_URL is not set")
+        if phone:
+            if _key() and settings.PERFOX_WHATSAPP_FROM and settings.PERFOX_BASE_URL:
+                failed, _ = await _send("/messages", {"to": phone, "from": settings.PERFOX_WHATSAPP_FROM, "channel": "whatsapp",
+                                                      "text": text}, "format notice WhatsApp message")
+                (problems.append(failed["message"]) if failed else done.append("WhatsApp"))
+            else:
+                problems.append("the format notice was not sent on WhatsApp: PERFOX_WHATSAPP_FROM, a Perfox key or PERFOX_BASE_URL is not set")
+    except Exception as exc:  # a notice must never break the intake
+        problems.append(f"the format notice could not be sent ({type(exc).__name__})")
+    for p in problems:
+        print(f"[notify] WARNING: {p}", flush=True)
+    if done:
+        return {"status": "sent", "message": f"the sender was told by {' and '.join(done)} that the file's format is not accepted"}
+    if key:
+        _format_sent.pop(key, None)  # nothing went out: a later try may send it
+    return {"status": "failed", "message": "; ".join(problems)}
+
+
 # ---------- the candidate's own confirmation email ----------
 # Sent by itself, to the address on the resume, when a profile has just been created and CANDIDATE_EMAIL_ENABLED is on: whoever
 # sent the resume from a company address (or on the web page or WhatsApp). Never for a candidate who is already in Questlight,
@@ -238,10 +317,12 @@ def applicant_reply(out: dict) -> str:
     profile = out.get("profile") or {}
     status, decision = profile.get("status"), out.get("decision")
     items = [i for i in out.get("missing_items") or [] if isinstance(i, dict)]
-    if not out.get("ok", True) or decision == "error":
-        body = "We couldn't open the file. Please send it again as a PDF or Word (DOCX) file."
+    if out.get("rejected_format"):
+        body = f"We couldn't accept the file you sent. {FORMAT_RULE}"
+    elif not out.get("ok", True) or decision == "error":
+        body = "We couldn't open the file. Please send it again as a PDF, DOC or DOCX file."
     elif decision == "junk":
-        body = "We couldn't find a resume in your email. Please send it again with your resume attached as a PDF or Word (DOCX) file."
+        body = "We couldn't find a resume in your email. Please send it again with your resume attached as a PDF, DOC or DOCX file."
     elif decision == "needs_review":
         body = "Thank you for applying. We have received your resume."
     elif status in ("created", "duplicate"):  # HR's wording as it is: its own greeting, no "Hi,", with the sign-off (no logo: the agent

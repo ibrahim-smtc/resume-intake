@@ -15,6 +15,7 @@ themselves after KEEP_DAYS."""
 import asyncio
 import hashlib
 import os
+import re
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
@@ -24,7 +25,7 @@ from urllib.parse import urlparse
 from bson import Binary
 from pymongo import ASCENDING, ReturnDocument
 
-from app import settings
+from app import pipeline, settings
 from app.agent import downloads, intakes, notify
 from app.intake import matching, questlight
 from app.observability import audit
@@ -49,8 +50,12 @@ POLL_S = 0.5          # how often a wait looks at the files
 # longer than an email and every line fits in one.
 NAME_MAX, CANDIDATE_MAX, MISSING_MAX, NOTE_MAX = 60, 40, 120, 200
 NOT_ACTIVE_NOTE = "Note: some of these positions are not active at the moment. " + matching.KEEP_UPDATED  # ends an email that lists one
-# Pictures in an email are signature logos (image001.png), never resumes: they are left out of the batch and the summary.
-IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".svg")
+# Pictures named like an email signature's logo (image001.png, Outlook-abc.png, logo.png) are never resumes: they are left out of the
+# batch and the summary without a word. Any other file whose name is not PDF, DOC, DOCX or TXT is turned away: it is listed in the
+# summary and the sender gets one notice with the accepted formats (notify.wrong_format).
+IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".svg", ".emz", ".wmz")
+LOGO_NAME = re.compile(r"^(image\d{2,}|outlook-[\w-]+|~wrd\d+)\.\w+$|logo|signature|banner", re.IGNORECASE)
+REJECTED_REASON = "file type not accepted: resumes only as PDF, DOC or DOCX"
 
 _wake = asyncio.Event()
 _worker: asyncio.Task | None = None
@@ -95,10 +100,25 @@ def _now() -> datetime:
 
 # ---------- queueing (called by the queue_resumes tool) ----------
 
-def _is_image(f: dict) -> bool:
+def _file_name(f: dict) -> str:
     """By the file name, or by the link's path when there is no name."""
-    name = str(f.get("file_name") or "").strip() or PurePosixPath(urlparse(str(f.get("file_url") or "")).path).name
-    return name.lower().endswith(IMAGES)
+    return str(f.get("file_name") or "").strip() or PurePosixPath(urlparse(str(f.get("file_url") or "")).path).name
+
+
+def looks_like_logo(name: str) -> bool:
+    """A picture named like a signature's logo or banner: never a resume, and nobody is told about it."""
+    name = PurePosixPath(str(name or "").replace("\\", "/")).name
+    return name.lower().endswith(IMAGES) and bool(LOGO_NAME.search(name))
+
+
+def _is_image(f: dict) -> bool:
+    return looks_like_logo(_file_name(f))
+
+
+def _wrong_type(f: dict) -> bool:
+    """A name with an extension that is not taken. A file without one goes on: the download names it by its content."""
+    ext = PurePosixPath(_file_name(f).lower()).suffix
+    return bool(ext) and ext not in pipeline.ALLOWED_TYPES
 
 
 def _repeat_key(sender: str, files: list[dict]) -> str:
@@ -112,6 +132,20 @@ async def queue(files: list[dict], sender: str, wait: bool = False) -> dict:
     the summary will be emailed. Without wait (an agent whose prompt does not know about replies) it answers at once and the summary
     is emailed, the way it always was: such an agent would say "a summary email will follow", so none may be swallowed."""
     files = [f for f in files if isinstance(f, dict) and str(f.get("file_url") or "").strip() and not _is_image(f)]
+    rejected = [f for f in files if _wrong_type(f)]
+    files = [f for f in files if not _wrong_type(f)]
+    if rejected:
+        names = [_file_name(f) for f in rejected]
+        told = notify.wrong_format(names, email=sender, key=_repeat_key(sender, rejected))
+        if not files:  # nothing to read: the agent's reply is the notice itself
+            notice = await told
+            return {"ok": True, "status": "done", "queued": 0, "rejected": names, "format_notice": notice,
+                    "reply_text": notify.format_notice(names),
+                    "message": "none of the files is in an accepted format (resumes: PDF, DOC or DOCX)",
+                    "next": "your whole reply is exactly reply_text, word for word. Call no other tool."}
+        task = asyncio.ensure_future(told)  # in the background: the wait for the batch must stay under Perfox's 30 s
+        _downloads.add(task)
+        task.add_done_callback(_downloads.discard)
     if not files:
         return {"ok": False, "error": "no files: pass files=[{file_url, file_name}, ...]"}
     key = _repeat_key(sender, files)
@@ -128,6 +162,9 @@ async def queue(files: list[dict], sender: str, wait: bool = False) -> dict:
               "name": str(f.get("file_name") or "").strip() or f"file {len(files) + n + 1}", "status": "done", "tries": 0,
               "created": now, "result": {"outcome": "skipped", "reason": f"more than {max_files()} files in one email"}}
              for n, f in enumerate(over)]
+    rows += [{"_id": f"{batch_id}-{len(rows) + n}", "batch_id": batch_id, "seq": len(rows) + n,
+              "name": _file_name(f) or f"file {len(rows) + n + 1}", "status": "done", "tries": 0, "created": now,
+              "result": {"outcome": "rejected", "reason": REJECTED_REASON}} for n, f in enumerate(rejected)]
     batch = {"_id": batch_id, "key": key, "sender": sender, "status": "open", "files": len(rows), "created": now}
     if wait and reply_wait() > 0:  # the worker leaves it alone while the agent waits for it (see _due)
         batch["reply_until"] = now + timedelta(seconds=reply_wait() + HOLD_EXTRA_S)
@@ -140,6 +177,10 @@ async def queue(files: list[dict], sender: str, wait: bool = False) -> dict:
     _downloads.add(task)
     task.add_done_callback(_downloads.discard)
     out = _answer(batch_id, len(files), await await_reply(batch_id, wait))
+    if rejected:
+        out["rejected"] = [_file_name(f) for f in rejected]
+        out["format_notice"] = ("the server is emailing the sender a notice that these files are not in an accepted format "
+                                "(resumes: PDF, DOC or DOCX); the summary lists them too")
     if over:
         out["skipped"] = f"{len(over)} file(s) over the limit of {max_files()} were not taken"
     return out
@@ -355,7 +396,7 @@ async def _read(job: dict) -> dict:
     batch = await asyncio.to_thread(lambda: _batches().find_one({"_id": job["batch_id"]}, {"sender": 1}) or {})
     sender = batch.get("sender", "")
     try:
-        out = await asyncio.wait_for(tools._take_resume(job["name"], bytes(job["data"]), None), FILE_TIMEOUT_S)
+        out = await asyncio.wait_for(tools._take_resume(job["name"], bytes(job["data"]), None, notice=False), FILE_TIMEOUT_S)
     except TimeoutError:
         return {"outcome": "error", "error": f"reading it took longer than {FILE_TIMEOUT_S // 60} minutes"}
     except Exception as exc:
@@ -454,6 +495,8 @@ def _line(n: int, row: dict, level: int = 0) -> str:
     elif kind == "job":
         text = (f"a job description: job created ({r.get('job_id')})" if r.get("job_status") == "created" else
                 "a job description: no job created yet" + (f", missing: {_missing_list(r['missing'], MISSING_MAX)}" if r.get("missing") else ""))
+    elif kind == "rejected":
+        text = "not accepted: resumes are taken only as PDF, DOC or DOCX files"
     elif kind == "junk":
         text = "not a resume, skipped"
     elif kind == "needs_review":
